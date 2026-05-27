@@ -6,8 +6,8 @@ import click
 from rich.console import Console
 
 from . import history, io_excel, paths
-from . import scrape as scrape_module
 from .config import ConfigError, load_runtime_config
+from .scrape import ScrapeError, scrape_pending
 
 console = Console()
 
@@ -25,17 +25,33 @@ def cli() -> None:
     """TikTok One semi-automated order processing pipeline."""
 
 
+def _wait_for_login_via_stdin() -> None:
+    click.echo(
+        "\n>>> Confirm you are logged in and on the project list page.\n"
+        ">>> Press Enter to continue (Ctrl+C to abort)... ",
+        nl=False,
+    )
+    try:
+        input()
+    except (EOFError, KeyboardInterrupt) as exc:
+        raise click.Abort() from exc
+
+
 @cli.command()
 @click.option("--limit", type=int, default=None, help="Only fetch the first N orders (debug).")
 def scrape(limit: int | None) -> None:
-    """[M1a] Open headed Chromium, wait for login, then scrape project list to JSON."""
+    """[M1] Open headed Chromium, wait for login, then scrape pending tab to JSON."""
     cfg = _load_cfg()
     try:
-        out = scrape_module.scrape_orders(cfg, limit=limit)
-    except scrape_module.ScrapeConfigError as e:
+        out = scrape_pending(
+            cfg,
+            limit=limit,
+            on_progress=lambda msg: console.print(f"[cyan]{msg}[/cyan]"),
+            on_login_ready=_wait_for_login_via_stdin,
+        )
+    except (ConfigError, ScrapeError) as e:
         raise click.ClickException(str(e)) from e
-    if out is not None:
-        console.print(f"[green]Wrote {out}[/green]")
+    console.print(f"[green]Wrote {out}[/green]")
 
 
 @cli.command()

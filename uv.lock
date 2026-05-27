@@ -980,6 +980,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "beautifulsoup4" },
     { name = "click" },
     { name = "deep-translator" },
     { name = "openai" },
@@ -999,6 +1000,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.40" },
+    { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "click", specifier = ">=8.1" },
     { name = "deep-translator", specifier = ">=1.11" },
     { name = "openai", specifier = ">=1.50" },
