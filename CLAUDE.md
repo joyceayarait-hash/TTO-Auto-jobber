@@ -6,73 +6,94 @@
 
 ## 1. 项目是什么
 
-TikTok One 商单半自动化处理工具。**三段式流水线 + 两道人工审核**，目标是让团队在 Windows 上把"抓单 → 分类筛选 → 匹配达人 → 发邀请"这个每日重复流程自动化掉，但**关键决策点保留人工 Excel 审核**。
+TikTok One 接单半自动化工具。**三段式管线 + 一道人工审核闸门**:让团队在 Windows 上把"抓取候选项目 → 人工 Y/N → 工具自动接单 → 自动收集完整信息"这个每日重复流程自动化,**但接单决策保留人工**。
 
 ```
-[准备] 用户登录好 TikTok One
+[准备] 用户登录好 TikTok One(网络代理用户自己处理)
    ↓
-[1·抓取] uv run tiktok scrape → 审核表A.xlsx
+[1·recon] uv run tiktok scrape
+   抓"等待回复"tab 所有项目 → 翻译描述(中文) → AI 分类 → JSON
    ↓
-[人工 A] Excel 中 accept 列填 Y/N
+[2·review] uv run tiktok make-review {orders.json}
+   生成轻量审核表 → Excel
    ↓
-[2·匹配] uv run tiktok match 审核表A.xlsx → 审核表B.xlsx
+[人工] Excel 填 accept 列(Y/N)
    ↓
-[人工 B] Excel 中确认达人分配
-   ↓
-[3·执行] uv run tiktok invite 审核表B.xlsx → 自动发邀请
+[3·accept] uv run tiktok accept {reviewed.xlsx} --confirm
+   逐单点接受按钮 → 切合作 tab → 抓项目ID + 完整字段 → 收集表(按月一张)
 ```
 
-技术栈：Python 3.11+ / uv / Playwright（M1 引入）/ pandas + openpyxl / SQLite / Click + Rich。
+> ⚠️ **接单不可逆**。`tiktok accept` 默认 dry-run,加 `--confirm` 才真执行。
+
+技术栈:Python 3.11+ / uv / Playwright(persistent context, headed) / pandas + openpyxl / SQLite / Click + Rich / deep-translator / anthropic(Claude API,主) / openai(DeepSeek 备)。
+
+未来(M4+):达人匹配 + 自动邀请达人 + GUI 桌面应用 + 自动更新分发。
 
 ---
 
-## 2. 严格规则（不要违反）
+## 2. 严格规则(不要违反)
 
-1. **和 Field_MVP 严格隔离。** Field_MVP 在 `/home/jiarubat/projects/Field_MVP/`（WSL 文件系统），本项目在 `C:\projects\tiktok-one-auto\`（Windows 文件系统）。**绝不**引用、读取或修改 Field_MVP 的文件，绝不复用其代码。两者只是同一个用户的两个不相关项目。
-2. **邀请动作必须经过人工审核。** 即使后续做了任何"一键执行"功能，也**不许**跳过人工审核 B。
-3. **代码标识符用英文**（文件名 / 函数 / 变量 / 类型）。文档、CLI 输出、配置值（如分类关键词）可以中文，因为对应真实业务数据。
+1. **跟 Field_MVP 严格隔离。** Field_MVP 在 `/home/jiarubat/projects/Field_MVP/`(WSL 文件系统),本项目在 `C:\projects\tiktok-one-auto\`(Windows 文件系统)。**绝不**引用、读取或修改 Field_MVP 的文件,绝不复用其代码。两者只是同一个用户的两个不相关项目。
+2. **接单动作必须经过人工审核。** 即便后续做了"一键执行"功能,也**不许**跳过审核闸门(Excel 里 accept=Y 的行才会被自动接)。
+3. **代码标识符用英文**(文件名 / 函数 / 变量 / 类型)。文档、CLI 输出、配置值(如分类关键词)可以中文,因为对应的是真业务数据。
 4. **uv 是唯一环境管理工具**。不要建议 `pip install`、`python -m venv`、`conda` 等。所有命令都是 `uv add ...` / `uv run ...` / `uv sync`。
-5. **质量门**：`uv run ruff check .` 和 `uv run pytest`（如有测试）必须通过才算完成。
-6. **达人库 / SQLite 历史 / 抓取快照永远不入 git**（已在 `.gitignore` 中）。
+5. **质量门**:`uv run ruff check .` 和 `uv run pytest`(如有测试)必须通过才能算完成。
+6. **达人库 / SQLite 历史 / 抓取快照 / Playwright profile / API key / DevTools 抓的 HTML 永远不入 git**(已在 `.gitignore`)。
+7. **业务逻辑零 CLI 依赖。** 业务函数(scrape/translate/classify/accept/...) 不许 `click.echo`、`console.print`、`input()`。需要进度反馈用 `on_progress: Callable[[str], None]` 回调;需要等待用户用回调通知"等待事件"。**理由**:M4 加 GUI 时,业务函数原样复用,GUI 是新入口而不是重写。
+8. **路径绝对化。** 不依赖 cwd,统一从 `paths.project_root()` 推导。**理由**:GUI 应用启动时 cwd 可能在任何地方。
+9. **配置即数据。** 不硬编码 selector / URL / 模型名 / API key,全部进 yaml(或 secrets.yaml)。
 
 ---
 
-## 3. 架构决策（已锁定，改动前请先和用户确认）
+## 3. 架构决策(已锁定,改动前请先用户确认)
 
-- **三个 CLI 命令独立**：`scrape` / `match` / `invite`，Excel 在中间传递。每段都能单独重跑。
-- **两道人工审核闸门**：审核表 A（哪些单要接）+ 审核表 B（达人分配）。Excel 里用 `accept` 列（Y/N）作标记。
-- **7 日同项目去重**：同一达人 7 天内不能被分配给同一项目的多个商单。`data/history.sqlite` 存所有发出过的邀请；窗口长度在 `config/runtime.yaml` 的 `dedup.project_window_days`。
-- **达人池按品类隔离**：商单分类为 `game` 则**只**在游戏达人池中匹配；`lifestyle` 同理。节省时间也减少错配。
-- **随机分配策略**：默认 `least_recent`（最久未被分配的达人优先），追求覆盖广度；可在 `config/runtime.yaml` 切到 `uniform`。
-- **邀请人数**：等于商单"需求达人数"字段；不够时**有多少邀多少**，不强行凑数。
-- **分类**：纯规则版起步（`config/categories.yaml`）。LLM 兜底是未来可接的 hook，**不要在 M0–M3 引入**。
-- **筛选器可扩展**：`config/filters.yaml` 里每个 filter 是一个独立块，新增维度只需加一个 yaml 块 + 一个 filter class。
+- **一个 CLI 三个核心命令**:`scrape` / `make-review` / `accept`,Excel 在中间传递。每段都能独立跑。
+- **只有一道人工闸门**:审核表(决定接不接)。原计划的"审核表 B 决定达人"挪到 M4+。
+- **7 日同名去重**:`data/history.sqlite` 的 `assignments` 表按 `project_name`(不是 project_id,因为 ID 接受前不可见)查窗口。审核表显示"7日同名次数"列让人工参考。
+- **分类**:**主用 AI**(Claude API,可切 DeepSeek)。`config/categories.yaml` 关键词规则只作 AI 失败时兜底。Prompt 模板放 `config/prompts/classify.txt`,易迭代不动代码。
+- **AI Provider 抽象**:`src/tiktok_auto/llm/base.py` 定义 Provider 接口,`claude_provider.py` / `deepseek_provider.py` 实现;`runtime.yaml` 的 `llm.provider` 切换。
+- **成本追踪**:每次 LLM 调用 append `data/llm-cost.jsonl`(timestamp / provider / model / input_tokens / output_tokens / usd)。
+- **翻译**:`deep-translator` 调免费 Google web 端,SQLite 缓存(同 hash 不重复调)。**不**追求精确,只为人工审核时快速理解。**收集表保留原页面语言,翻译只用于审核表**。
+- **scheme Y'(M3 关键)**:auto-accept 完后切合作 tab → 点更新时间排序新→旧 → 取前 K×2 行(K = 实际成功接的数)→ 按 `project_name + 接受顺序` 双重校验配对 → 行内已含 12 位项目ID,直接抠。
+- **auto-accept 安全网**:默认 dry-run(只打印列表退出),`--confirm` 才真执行;执行前再 enter 一次。每单间隔 2-5s 随机。误接可接受但要避免失误。
+- **持久化 Chromium profile**:`data/.playwright-profile/`,首次手动登录后 cookies 保存,后续免登录。**反爬友好**(等同真实 Chrome 用户)。
+- **CLI 现在,GUI 后续**:M1-M3.5 是 CLI;M4 用 PyWebView 或类似套 GUI,业务逻辑零改动。
+- **分发**:M3.5 出 `install.bat`/`update.bat`(winget 装 Python + uv + Chromium 一条龙);M4 出 PyInstaller 单文件 .exe + 自动检测 GitHub Release 更新。
+- **代码托管**:GitHub private repo。
 
 ---
 
-## 4. 数据模型（M0 草稿）
+## 4. 数据模型(M1 起逐步落地)
 
 ```
-Order
-  order_id          # TikTok One 唯一 id
-  project_id        # 同一项目可能在 7 天内发多个商单（要看 history)
-  title / brand / description
-  region            # 地区代码（影响 TikTok One 切地区）
-  category          # game | lifestyle | reject  (由 classify.py 填入)
-  required_creators # 商单需要的达人数
-  raw               # 原始数据快照（便于日后扩字段）
+Order(scrape 阶段)
+  order_id          # 内部 hash,scrape 时根据 project_name+brand+timestamp 生成
+  project_id        # ⚠️ 接受前为 None;接受后从合作 tab 行内拿到
+  project_name      # TikTok 页面"项目名称",7 日去重的键
+  brand
+  description       # 原文(英文/对应区域语言)
+  description_zh    # deep-translator 译文,仅审核表用
+  country / language
+  tiktok_creator_category  # 页面"达人类别"(参考,不可靠)
+  solution_type     # 页面"解决方案类型"
+  required_creators # 页面"项目名额"
+  time_remaining    # 页面剩余时间(如 "22h" / "In 2d 23h")
+  ai_category       # AI 分类结果:game / lifestyle_app / 探店 / 带货 / 评测 / ...
+  ai_reason         # AI 给的简短理由(一两句)
+  ai_confidence     # 0.0-1.0
+  raw               # 整页 label-value dict,保留以防漏字段
 
-Creator
-  creator_id        # 内部唯一 id（可用 TikTok handle）
-  handle            # TikTok One 搜索用的用户名
-  display_name
-  category          # game | lifestyle
-  region
-  active            # Y/N
-  notes
+Creator (M4+ 才用)
+  creator_id / handle / display_name / category / region / active / notes
 
 Assignment (history.sqlite)
-  project_id, creator_id, assigned_at, order_id, status
+  id (autoincrement)
+  project_name      # M2 去重用
+  project_id        # 接受后填入
+  accepted_at       # ISO 时间戳
+  order_id          # 关联到当时 scrape 的 order_id
+  creator_id        # M4+ 才填,暂为 NULL
+  status            # accepted / failed / pending_creator_assignment
 ```
 
 ---
@@ -81,30 +102,53 @@ Assignment (history.sqlite)
 
 ```
 C:\projects\tiktok-one-auto\
-├── CLAUDE.md             ← 本文件
+├── CLAUDE.md
 ├── README.md
 ├── pyproject.toml
+├── uv.lock
 ├── .gitignore
+├── .gitattributes        # 锁行尾 LF
+├── scripts/              # M3.5 加
+│   ├── install.bat
+│   ├── update.bat
+│   └── run.bat
 ├── config/
-│   ├── categories.yaml   ← 分类规则（关键词驱动）
-│   ├── filters.yaml      ← 筛选器链
-│   └── runtime.yaml      ← 路径/超时/dedup 窗口
-├── data/                 ← 本地私有，不入 git
-│   ├── creators.xlsx     ← 用户维护的达人库（待生成模板）
-│   ├── orders/           ← 每日商单快照
-│   ├── reviews/          ← 审核表 A / B
-│   └── history.sqlite    ← 邀请历史
+│   ├── runtime.yaml      # 路径 / 超时 / scrape selector / llm / translate
+│   ├── categories.yaml   # AI 失败时兜底的关键词规则
+│   ├── filters.yaml      # 审核表辅助过滤维度(不强制)
+│   ├── prompts/
+│   │   └── classify.txt  # LLM 分类 prompt 模板
+│   └── secrets.yaml      # API key(.gitignore,本地手填)
+├── data/                 # 全部 gitignore
+│   ├── creators.xlsx     # M4+ 才用
+│   ├── orders/           # M1 scrape 输出 JSON
+│   ├── reviews/          # M2 审核表
+│   ├── accepted/         # M3 收集表(按月一张)
+│   ├── history.sqlite    # M2/M3 去重 + 历史
+│   ├── llm-cost.jsonl    # M1 起,每次 LLM 调用一行
+│   ├── translate-cache.sqlite # M1 起,翻译缓存
+│   ├── .devtools-snapshots/   # 临时 HTML 调试快照
+│   └── .playwright-profile/   # 持久化 Chromium 用户数据
 ├── src/tiktok_auto/
 │   ├── __init__.py
-│   ├── cli.py            ← Click 命令入口
-│   ├── models.py         ← Order / Creator 等 dataclass
-│   ├── io_excel.py       ← 读写达人库 / 审核表
-│   ├── history.py        ← SQLite 包装
-│   ├── classify.py       ← (M1) 规则分类器
-│   ├── filter.py         ← (M1) 筛选器链
-│   ├── scrape.py         ← (M1) Playwright 抓单
-│   ├── match.py          ← (M2) 达人匹配
-│   └── invite.py         ← (M3) Playwright 发邀请
+│   ├── cli.py            # Click,薄壳:参数翻译 + 进度回调
+│   ├── paths.py          # project_root() / config_path() / data_path()
+│   ├── config.py         # load_runtime_config + secrets 合并 + 校验
+│   ├── models.py         # Order / Creator / Assignment dataclass
+│   ├── history.py        # SQLite(同名 7 日去重 + 接受历史)
+│   ├── io_excel.py       # 审核表 / 收集表读写
+│   ├── translate.py      # deep-translator + SQLite 缓存
+│   ├── scrape/
+│   │   ├── browser.py    # launch_persistent_context + 登录等待回调
+│   │   ├── extract.py    # 通用 label-value 提取(纯函数)
+│   │   ├── recon.py      # 等待回复 tab 逐行展开抓
+│   │   └── accept.py     # auto-accept + 合作 tab 二次抓
+│   └── llm/
+│       ├── base.py       # Provider 接口
+│       ├── claude_provider.py
+│       ├── deepseek_provider.py
+│       ├── classify.py   # prompt 装填 + 调用 + 解析
+│       └── cost.py       # jsonl append + 查询
 ├── tests/
 └── logs/
 ```
@@ -113,43 +157,31 @@ C:\projects\tiktok-one-auto\
 
 ## 6. 进度状态
 
-### M0 · 项目骨架（进行中）
+### 已完成
+- **M0 · 骨架** ✅ — pyproject / .gitignore / 3 个 yaml / models / history / io_excel / cli stub / init-db + init-creators-template / smoke test。`uv sync && uv run tiktok --help` 跑通。
+- **M1a Phase A**(部分,**需重构**) — 已写 `scrape.py` 框架(launch + 等登录 + 落盘 + selector 校验)和 `tests/test_scrape.py`。**违反新架构原则 #7/#8**(有 input/print),将在 commit C 拆进 `scrape/` 子包并去除 CLI 依赖。
 
-**已完成**
-- ✅ `pyproject.toml`（uv 项目；deps：click / pandas / openpyxl / pyyaml / rich；dev：pytest / ruff）
-- ✅ `.gitignore`
-- ✅ `README.md`（用户向的简介 + 三段流程图）
-- ✅ `config/categories.yaml`（含 reject/game/lifestyle 三组规则）
-- ✅ `config/filters.yaml`（region / brand 黑白 / category / budget / max_required 五个 filter 块）
-- ✅ `config/runtime.yaml`（paths / dedup / invite / scrape / match 各段参数）
+### 进行中 / 未完成
+- **commit A**(本次):重写 CLAUDE.md(本文件就是)+ pyproject 加 deps + runtime.yaml 加 llm/translate 节 + .gitignore 加 devtools-snapshots
+- **commit B**(架构基础):`paths.py` / `config.py` / `translate.py` / `llm/*` 落地,不改业务行为
+- **commit C**(scrape 重构):旧 `scrape.py` 拆 `scrape/{browser,extract,recon}.py`,严格遵守架构原则
+- **commit D**(M1):接 translate + classify 进 recon → JSON
+- **commit E**(M2):审核表生成 + history.same_name_in_window
+- **commit F-G**(M3):auto-accept + 合作 tab 抓 + 收集表
+- **commit H**(M3.5):install.bat / update.bat / run.bat + README "同事使用指南"
 
-**未完成**
-- ⏳ `src/tiktok_auto/__init__.py`
-- ⏳ `src/tiktok_auto/models.py` — 定义 `Order` / `Creator` / `Assignment` dataclass
-- ⏳ `src/tiktok_auto/io_excel.py` — 达人库 Excel 读取（pandas + openpyxl）
-- ⏳ `src/tiktok_auto/history.py` — SQLite 包装：`record_assignment()`、`creators_assigned_in_window(project_id, days)`、初始化 schema
-- ⏳ `src/tiktok_auto/cli.py` — Click CLI，三个命令的 stub（先打印 "not implemented yet"）
-- ⏳ 生成 `data/creators.xlsx` 模板的辅助脚本（写一行命令 `uv run tiktok init-creators-template`）
-- ⏳ 一个最小 smoke test（验证配置能加载 + SQLite 能初始化）
-- ⏳ 跑通验收：`uv sync` → `uv run tiktok --help` 三个命令出现
-
-### M1–M5 · 未开始
-
-| 里程碑 | 内容 |
-|---|---|
-| M1 | Playwright 抓单 + 分类 + 过滤 + 导出审核表 A |
-| M2 | 读回审核表 A + 匹配达人（含 7 日去重 + 加权随机）+ 导出审核表 B |
-| M3 | Playwright 执行邀请（含切地区）+ 回写结果 |
-| M4 | 团队使用：日志清晰、错误恢复、运行说明 |
-| M5 | 扩展：新增筛选维度、LLM 兜底分类、可选 Web UI |
+### 搁置(M4+)
+- 达人匹配 + 自动邀请达人(原 CLAUDE.md M2/M3)
+- GUI 桌面应用 + 自动更新
+- 多账号 / TikTok One 反爬升级 / LLM A/B 测试
 
 ---
 
 ## 7. 恢复工作 · 给新会话的开场白
 
-新会话在本项目根目录启动后，告诉它：
+新会话在本项目根目录启动后,告诉它:
 
-> 继续 M0。先读 `CLAUDE.md` 看现状，然后从 `src/tiktok_auto/models.py` 开始，按 §6 "未完成" 清单往下做。每完成一个文件就用 TodoWrite 更新进度。M0 验收是 `uv sync && uv run tiktok --help` 跑通。
+> 继续按 `/home/jiarubat/.claude/plans/toasty-purring-wren.md` 推进。先读 CLAUDE.md 现状,然后从 §6 进度的"未完成"清单依次往下走。每完成一个 commit 就 (1) 跑 `uv run pytest && uv run ruff check .` (2) 用 TodoWrite 更新进度 (3) 让我 git commit 后再开下一步。
 
 ---
 
@@ -159,36 +191,37 @@ C:\projects\tiktok-one-auto\
 `uv` 装在 `C:\Users\<user>\.local\bin\`。装完**关掉当前 PowerShell 重开**才能识别 `uv` 命令。
 
 ### 8.2 VS Code Python 解释器
-`uv sync` 会在项目根创建 `.venv\`。VS Code 通常自动识别；如果没识别，按 `Ctrl+Shift+P` → "Python: Select Interpreter" → 选 `.\.venv\Scripts\python.exe`。
+`uv sync` 会在项目根创建 `.venv\`。VS Code 通常自动识别;如果没识别,按 `Ctrl+Shift+P` → "Python: Select Interpreter" → 选 `.\.venv\Scripts\python.exe`。
 
-### 8.3 不要 commit 数据
-`data/creators.xlsx`、`data/history.sqlite`、`data/orders/`、`data/reviews/` 都在 `.gitignore`。这些是团队成员的私有数据。
+### 8.3 不要 commit 数据 / 凭证 / 快照
+`data/creators.xlsx`、`data/history.sqlite`、`data/orders/`、`data/reviews/`、`data/accepted/`、`data/llm-cost.jsonl`、`data/translate-cache.sqlite`、`data/.playwright-profile/`、`data/.devtools-snapshots/`、`config/secrets.yaml` 都在 `.gitignore`。这些是用户私有数据,**绝不**主动 `git add` 单文件。
 
-### 8.4 git 还没 init
-本项目尚未 `git init`。等 M0 基本完成、用户认为骨架稳定时再 init + first commit。**不要主动 init**，让用户决定时机。
+### 8.4 git 操作由用户来做
+用户的 IT 习惯尚在熟悉中。**不要主动** `git init` / `git commit` / `git push`;**给用户清晰的 PowerShell 指令让 ta 自己跑**,出问题用户会贴回来。曾经出过 "在 `C:\Users\jiaru` 误 init" 的事故,要预防 — 给指令时**第一行必须 `cd C:\projects\tiktok-one-auto`** 且醒目。
 
 ### 8.5 跨平台路径
-代码里所有路径用 `pathlib.Path` + `config/runtime.yaml` 中的相对路径。**不要硬编码** `C:\` 或 `/mnt/c/`。
+代码里所有路径用 `pathlib.Path` + `paths.project_root()` + `config/runtime.yaml` 里的相对路径。**绝不**硬编码 `C:\` 或 `/mnt/c/`。
 
-### 8.6 Playwright 安装在 M1
-M0 不需要 Playwright。M1 开始才 `uv add playwright && uv run playwright install chromium`。装浏览器要几百 MB，提前告知用户。
+### 8.6 Playwright Chromium 已装,headed 模式
+M0a 已 `uv add playwright && uv run playwright install chromium`(181 MB 下完)。M1 起 scrape 都是 headed,headless 不要尝试 — TikTok 反爬。
 
-### 8.7 和 Field_MVP 区分
-本项目是 **Python**，Field_MVP 是 **TypeScript/React**。两者：
-- 不同盘（C: vs WSL home）
-- 不同语言栈
-- 不同的 Claude Code memory 目录（按工作目录隔离）
+### 8.7 跟 Field_MVP 区隔
+Field 是 TypeScript/React,本项目是 Python。**绝不**把 Field 的 CLAUDE.md 规则(custom Select.tsx、macOS visual system 等)拿来用 — 那是 React 项目的规则。Field 的 Claude Code memory 跟本项目隔离(工作目录不同就隔离了)。
 
-**绝不**把 Field 的 CLAUDE.md 规则（custom Select.tsx、macOS visual system 等）应用到本项目——那些是 React 项目的规则。
+### 8.8 中文是预期数据
+TikTok One 的项目名 / 品牌 / 描述常含中文(或中英混)。`config/categories.yaml` 里关键词混中英是**预期行为**,不要"修正"成全英。
 
-### 8.8 中文处理
-TikTok One 的商单标题/品牌名经常是中文。`config/categories.yaml` 里关键词混合中英文是**预期行为**，不要"修正"成全英文。
+### 8.9 项目ID 接受后才有
+TikTok One 在"等待回复"tab 不显示项目ID(它本身的 12 位 ID,如 `7644097097532424205`),只有接受后切到"合作"tab 才能在行内看到。**M1 scrape 阶段 Order.project_id 为 None,M3 接受后才填入**。所以 7 日去重用 `project_name` 不用 ID。
 
----
+### 8.10 业务逻辑里禁止 print / input
+新架构原则 #7。如果你在 `scrape/` / `llm/` / `translate.py` 等业务模块里写 `print()` 或 `input()`,M4 加 GUI 时就会被打死。需要交互或反馈用 callback,CLI 层负责接住打印或弹 input。
 
-## 9. 当前会话的对话摘要（给新会话作背景）
+### 8.11 TikTok One 代理用户负责
+TikTok One 在国内需要代理,**用户自己开梯子**,代码不需要任何代理配置。
 
-- 用户在 WSL 里运行 Claude Code 帮 Field_MVP 时，提出做这个新工具。
-- 经过几轮 Q&A 锁定上述决策（三段式 + 两道审核 / 邀请数 = 需求数 / 规则分类 / least_recent 随机 / 7 日去重）。
-- 用户在 Windows 上装好 uv 0.11.16，建好 `C:\projects\tiktok-one-auto`。
-- 上一会话写完 §6 已完成清单后，用户切换到 VS Code 打开本目录继续。
+### 8.12 接单不可逆
+`tiktok accept` 是高危命令,**默认 dry-run**(打印列表退出),`--confirm` 才真执行,执行前还要 enter 一次。每单间隔 2-5s。误接可接受但要避免失误。
+
+### 8.13 同名项目可以有不同 ID
+"同品牌-同项目名-不同 ID = 不同项目,不冲突"。所以 scrape 阶段去重看 `project_name`,接受后看 `project_id`(不同 ID 是不同记录入 assignments)。

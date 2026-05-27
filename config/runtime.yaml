@@ -1,52 +1,50 @@
-# Runtime parameters (timing, paths, dedup window).
+# Runtime parameters: paths, timing, scrape config, LLM, translate.
+# Sensitive values (API keys) belong in config/secrets.yaml (gitignored).
 
 paths:
-  creators_db: data/creators.xlsx
-  orders_dir: data/orders
-  reviews_dir: data/reviews
-  history_db: data/history.sqlite
+  creators_db: data/creators.xlsx              # M4+ only
+  orders_dir: data/orders                      # M1 scrape JSON output
+  reviews_dir: data/reviews                    # M2 审核表 xlsx
+  accepted_dir: data/accepted                  # M3 收集表(按月一张 xlsx)
+  history_db: data/history.sqlite              # SQLite assignments
+  llm_cost_log: data/llm-cost.jsonl            # M1+ 每次 LLM 调用记账
+  translate_cache: data/translate-cache.sqlite # M1+ 翻译缓存
   logs_dir: logs
 
 dedup:
-  # A creator may not be invited to the same project more than once within this window.
+  # 同名项目 7 日内出现次数;审核表会显示,供人工参考
   project_window_days: 7
 
-invite:
-  # Per-creator delay range (seconds) when sending invites — for M3.
-  delay_min_sec: 2
-  delay_max_sec: 5
-  # If the invite UI fails, retry this many times before marking the row as failed.
-  max_retries: 2
-
 scrape:
-  # Per-page wait + scroll budget.
-  page_timeout_sec: 30
-  # TikTok One project-list entry URL. Required before scrape can run.
-  start_url: ""
   # Persistent Chromium profile (cookies / login state). Gitignored.
   user_data_dir: data/.playwright-profile
-  # CSS selector for order list items on the project-list page.
-  # Each match should be an anchor or element from which a detail URL can be derived.
-  # Leave empty during Phase A; scrape will open the browser and stop here for DevTools work.
-  list_selector: ""
-  # CSS selectors per field on the project detail page.
-  # Leave empty during Phase A; fill after inspecting DevTools.
-  detail_selectors:
-    project_name: ""
-    project_id: ""
-    invite_date: ""
-    country: ""
-    language: ""
-    brand: ""
-    description: ""
-    tiktok_category: ""
-    required_creators: ""
-    creator_category: ""
-    audience_gender: ""
-    project_url: ""
+  # 启动后落地的 URL(等待回复 tab / 合作 tab 都从这里手动切)
+  start_url: "https://ads.tiktok.com/creative/forpartners/management/campaigns?region=us_ttp"
+  # 单页等待 + 操作超时(秒)
+  page_timeout_sec: 30
 
-match:
-  # Random selection style.
-  # 'uniform'        : plain random.sample
-  # 'least_recent'   : weight creators by how long since last assigned (covers more creators)
-  strategy: least_recent
+accept:
+  # 每单接受之间的随机延迟范围(秒),避免行为过于机械
+  delay_min_sec: 2
+  delay_max_sec: 5
+  # 接受失败的单标记 failed,不自动重试(用户人工核)
+  max_retries: 0
+
+translate:
+  # 翻译目标语言(审核表 description_zh 用)
+  target_lang: zh-CN
+  # 源语言 auto = 自动检测
+  source_lang: auto
+
+llm:
+  # 主用 provider: claude | deepseek
+  provider: claude
+  claude:
+    model: claude-haiku-4-5
+    api_key_env: ANTHROPIC_API_KEY  # 真值在 secrets.yaml 或环境变量
+    max_tokens: 256
+  deepseek:
+    model: deepseek-chat
+    api_key_env: DEEPSEEK_API_KEY
+    base_url: https://api.deepseek.com/v1
+    max_tokens: 256

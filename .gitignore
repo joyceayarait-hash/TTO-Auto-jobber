@@ -24,6 +24,10 @@ data/reviews/
 data/history.sqlite
 data/history.sqlite-journal
 data/.playwright-profile/
+data/.devtools-snapshots/
+data/llm-cost.jsonl
+data/translate-cache.sqlite
+data/accepted/
 logs/
 
 # Secrets / local config
