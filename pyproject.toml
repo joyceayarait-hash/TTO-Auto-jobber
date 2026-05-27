@@ -1,0 +1,35 @@
+[project]
+name = "tiktok-one-auto"
+version = "0.1.0"
+description = "Semi-automated TikTok One order processing pipeline"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.1",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "pyyaml>=6.0",
+    "rich>=13.7",
+]
+
+[project.scripts]
+tiktok = "tiktok_auto.cli:cli"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tiktok_auto"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

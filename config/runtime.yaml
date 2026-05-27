@@ -1,0 +1,29 @@
+# Runtime parameters (timing, paths, dedup window).
+
+paths:
+  creators_db: data/creators.xlsx
+  orders_dir: data/orders
+  reviews_dir: data/reviews
+  history_db: data/history.sqlite
+  logs_dir: logs
+
+dedup:
+  # A creator may not be invited to the same project more than once within this window.
+  project_window_days: 7
+
+invite:
+  # Per-creator delay range (seconds) when sending invites — for M3.
+  delay_min_sec: 2
+  delay_max_sec: 5
+  # If the invite UI fails, retry this many times before marking the row as failed.
+  max_retries: 2
+
+scrape:
+  # Per-page wait + scroll budget — placeholder for M1.
+  page_timeout_sec: 30
+
+match:
+  # Random selection style.
+  # 'uniform'        : plain random.sample
+  # 'least_recent'   : weight creators by how long since last assigned (covers more creators)
+  strategy: least_recent

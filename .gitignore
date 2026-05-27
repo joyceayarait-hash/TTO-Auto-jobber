@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.python-version
+
+# uv
+.uv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project data (user-private)
+data/creators.xlsx
+data/orders/
+data/reviews/
+data/history.sqlite
+data/history.sqlite-journal
+logs/
+
+# Secrets / local config
+config/secrets.yaml
+.env

@@ -1,0 +1,36 @@
+# Order-side filter chain.
+# Each filter narrows the order list. Filters are applied in declaration order.
+# Disable a filter by setting `enabled: false` (keeps the config record intact for reference).
+
+# Region whitelist — only keep orders targeting these regions.
+# Leave the list empty to allow all regions.
+region_allow:
+  enabled: true
+  regions: []   # e.g. [US, UK, JP]
+
+# Brand blacklist — drop orders from these brands outright.
+brand_blacklist:
+  enabled: true
+  brands: []    # e.g. [BrandA, BrandB]
+
+# Brand whitelist — when populated, ONLY these brands pass.
+brand_whitelist:
+  enabled: false
+  brands: []
+
+# Order type filter — drop categories you currently can't fulfill.
+# Categories are produced by config/categories.yaml.
+category_allow:
+  enabled: true
+  categories: [game, lifestyle]   # `reject` is implicitly excluded
+
+# Required-creator-count filter — drop orders that need more than N creators.
+max_required_creators:
+  enabled: false
+  limit: 50
+
+# Minimum/maximum budget (optional, off by default).
+budget_range:
+  enabled: false
+  min: 0
+  max: 9999999
