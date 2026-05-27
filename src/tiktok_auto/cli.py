@@ -7,6 +7,7 @@ import yaml
 from rich.console import Console
 
 from . import history, io_excel
+from . import scrape as scrape_module
 
 CONFIG_DIR = Path("config")
 RUNTIME_CONFIG = CONFIG_DIR / "runtime.yaml"
@@ -35,9 +36,16 @@ def cli() -> None:
 
 
 @cli.command()
-def scrape() -> None:
-    """[M1] Scrape orders from TikTok One and emit review sheet A."""
-    console.print("[yellow]scrape: not implemented yet (M1)[/yellow]")
+@click.option("--limit", type=int, default=None, help="Only fetch the first N orders (debug).")
+def scrape(limit: int | None) -> None:
+    """[M1a] Open headed Chromium, wait for login, then scrape project list to JSON."""
+    cfg = load_runtime_config()
+    try:
+        out = scrape_module.scrape_orders(cfg, limit=limit)
+    except scrape_module.ScrapeConfigError as e:
+        raise click.ClickException(str(e)) from e
+    if out is not None:
+        console.print(f"[green]Wrote {out}[/green]")
 
 
 @cli.command()

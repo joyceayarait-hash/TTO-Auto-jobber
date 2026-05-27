@@ -23,6 +23,7 @@ data/orders/
 data/reviews/
 data/history.sqlite
 data/history.sqlite-journal
+data/.playwright-profile/
 logs/
 
 # Secrets / local config

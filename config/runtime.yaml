@@ -19,8 +19,31 @@ invite:
   max_retries: 2
 
 scrape:
-  # Per-page wait + scroll budget — placeholder for M1.
+  # Per-page wait + scroll budget.
   page_timeout_sec: 30
+  # TikTok One project-list entry URL. Required before scrape can run.
+  start_url: ""
+  # Persistent Chromium profile (cookies / login state). Gitignored.
+  user_data_dir: data/.playwright-profile
+  # CSS selector for order list items on the project-list page.
+  # Each match should be an anchor or element from which a detail URL can be derived.
+  # Leave empty during Phase A; scrape will open the browser and stop here for DevTools work.
+  list_selector: ""
+  # CSS selectors per field on the project detail page.
+  # Leave empty during Phase A; fill after inspecting DevTools.
+  detail_selectors:
+    project_name: ""
+    project_id: ""
+    invite_date: ""
+    country: ""
+    language: ""
+    brand: ""
+    description: ""
+    tiktok_category: ""
+    required_creators: ""
+    creator_category: ""
+    audience_gender: ""
+    project_url: ""
 
 match:
   # Random selection style.
