@@ -38,13 +38,13 @@ translate:
 
 llm:
   # 主用 provider: claude | deepseek
-  provider: claude
+  provider: deepseek
   claude:
     model: claude-haiku-4-5
     api_key_env: ANTHROPIC_API_KEY  # 真值在 secrets.yaml 或环境变量
     max_tokens: 256
   deepseek:
-    model: deepseek-chat
+    model: deepseek-v4-pro
     api_key_env: DEEPSEEK_API_KEY
-    base_url: https://api.deepseek.com/v1
+    base_url: https://api.deepseek.com
     max_tokens: 256
