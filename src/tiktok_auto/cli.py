@@ -7,11 +7,19 @@ from pathlib import Path
 import click
 from rich.console import Console
 
-from . import history, io_excel, paths
+from . import history, io_excel, match, paths
 from .config import ConfigError, load_runtime_config
 from .llm import cost as llm_cost
 from .models import Assignment
-from .scrape import AcceptError, ScrapeError, process_decisions, scrape_pending
+from .scrape import (
+    AcceptError,
+    InviteError,
+    ScrapeError,
+    process_decisions,
+    process_invites,
+    record_invite_history,
+    scrape_pending,
+)
 
 console = Console()
 
@@ -293,6 +301,141 @@ def fill_cmd(
             console.print(f"  ... ({len(report.warnings) - 20} more)")
     if not confirm:
         console.print("\n[yellow]Dry-run only. Re-run with --confirm to write.[/yellow]")
+
+
+@cli.command("invite")
+@click.option(
+    "--collection",
+    "collection_xlsx",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="M3 collection xlsx. Defaults to the latest data/accepted/*-accepted.xlsx.",
+)
+@click.option(
+    "--confirm",
+    is_flag=True,
+    help="Actually send invites via Playwright (M4.4). Without this, dry-run only.",
+)
+def invite_cmd(collection_xlsx: Path | None, confirm: bool) -> None:
+    """[M4] Plan and (with --confirm) execute invites for today's accepted projects."""
+    import pandas as pd
+
+    cfg = _load_cfg()
+    invite_cfg = cfg.get("invite") or {}
+    if not invite_cfg.get("creator_sheets"):
+        raise click.ClickException(
+            "runtime.yaml invite.creator_sheets is empty — cannot map projects to creator pools."
+        )
+
+    creators_path = paths.resolve_from_root(cfg["paths"]["creators_db"])
+    if not creators_path.exists():
+        raise click.ClickException(
+            f"Creator pool not found at {creators_path}. "
+            "Put creators.xlsx there or run `tiktok init-creators-template` first."
+        )
+
+    if collection_xlsx is None:
+        accepted_dir = paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+        )
+        candidates = sorted(accepted_dir.glob("*-accepted.xlsx"))
+        if not candidates:
+            raise click.ClickException(
+                f"No *-accepted.xlsx files in {accepted_dir}. Run `tiktok process` first."
+            )
+        collection_xlsx = candidates[-1]
+        console.print(f"[cyan]Using latest collection: {collection_xlsx}[/cyan]")
+
+    console.print(f"[cyan]Loading creator pool from {creators_path.name}…[/cyan]")
+    try:
+        pool = match.load_creator_pool(
+            creators_path,
+            invite_cfg["creator_sheets"],
+            on_progress=lambda m: console.print(f"  [dim]{m}[/dim]"),
+        )
+    except FileNotFoundError as e:
+        raise click.ClickException(str(e)) from e
+
+    collection_df = pd.read_excel(collection_xlsx, engine="openpyxl", dtype=object)
+    collection_rows = collection_df.to_dict(orient="records")
+
+    history_db = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+    )
+
+    console.print("[cyan]Planning invites (today only)…[/cyan]")
+    plans = match.build_today_plans(
+        collection_rows=collection_rows,
+        creator_pool=pool,
+        history_db=history_db,
+        cfg_invite=invite_cfg,
+        on_progress=lambda m: console.print(f"  [dim]{m}[/dim]"),
+    )
+
+    if not plans:
+        console.print("[yellow]No projects accepted today. Nothing to invite.[/yellow]")
+        return
+
+    report_dir = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("invite_reports_dir") or "data/invite-reports"
+    )
+    stamp = datetime.now().strftime("%Y-%m-%d")
+    report_path = report_dir / f"{stamp}-invite.xlsx"
+    io_excel.write_invite_report(plans, report_path)
+    console.print(f"[green]Wrote invite plan: {report_path}[/green]")
+
+    n_planned = sum(len(p.all_picks) for p in plans)
+    n_skipped = sum(1 for p in plans if not p.all_picks)
+    console.print(
+        f"[cyan]Summary: {len(plans)} projects today, "
+        f"{n_planned} creator invites planned, "
+        f"{n_skipped} projects skipped (see 'status' column).[/cyan]"
+    )
+
+    if not confirm:
+        console.print(
+            "\n[yellow]Dry-run only. Open the report to review, then re-run with --confirm "
+            "to actually send invites.[/yellow]"
+        )
+        return
+
+    console.print(
+        f"\n[bold red]ABOUT TO INVITE {n_planned} CREATORS across "
+        f"{len(plans) - n_skipped} PROJECTS via the live browser.[/bold red]"
+    )
+    try:
+        input("Type Enter to proceed, or Ctrl+C to abort: ")
+    except (EOFError, KeyboardInterrupt) as exc:
+        raise click.Abort() from exc
+
+    try:
+        plans = process_invites(
+            plans,
+            cfg,
+            on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+            on_login_ready=_wait_for_login_via_stdin,
+            on_manual_step=_wait_for_manual_step,
+        )
+    except (ConfigError, InviteError) as e:
+        raise click.ClickException(str(e)) from e
+
+    # Re-write report with execution statuses
+    io_excel.write_invite_report(plans, report_path)
+
+    # Persist successful invites to history
+    written = record_invite_history(plans, history_db)
+
+    # Status summary
+    counts: dict[str, int] = {}
+    for p in plans:
+        for s in p.creator_status.values():
+            counts[s] = counts.get(s, 0) + 1
+    console.print(f"\n[green]Done. Report: {report_path}[/green]")
+    console.print(f"[green]History rows written: {written}[/green]")
+    if counts:
+        console.print(
+            "[cyan]Status counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "[/cyan]"
+        )
 
 
 @cli.command("cost")

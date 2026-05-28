@@ -2,10 +2,11 @@
 # Sensitive values (API keys) belong in config/secrets.yaml (gitignored).
 
 paths:
-  creators_db: data/creators.xlsx              # M4+ only
+  creators_db: data/creators.xlsx              # M4 达人池(按地区 sheet)
   orders_dir: data/orders                      # M1 scrape JSON output
   reviews_dir: data/reviews                    # M2 审核表 xlsx
   accepted_dir: data/accepted                  # M3 收集表(按月一张 xlsx)
+  invite_reports_dir: data/invite-reports      # M4 邀请计划/结果报告(按天)
   history_db: data/history.sqlite              # SQLite assignments
   llm_cost_log: data/llm-cost.jsonl            # M1+ 每次 LLM 调用记账
   translate_cache: data/translate-cache.sqlite # M1+ 翻译缓存
@@ -48,6 +49,30 @@ llm:
     api_key_env: DEEPSEEK_API_KEY
     base_url: https://api.deepseek.com
     max_tokens: 256
+
+# M4: 自动邀请达人(`tiktok invite`)
+invite:
+  # creators.xlsx 里哪些 sheet 是真·达人池(其他 sheet 如「文女士/XLD/GJ」会被忽略)。
+  # 值是 M3 收集表「国家」列出现的字符串 — 工具靠这个把项目匹配到对应区的达人池。
+  creator_sheets:
+    美区项目达人: 美国
+    法区项目达人: 法国
+    英国项目达人: 英国
+    印尼项目达人: 印度尼西亚
+    德国项目达人: 德国
+    日本项目达人: 日本
+    越南项目达人: 越南
+  # AI 类别 → 优先匹配的达人标签(达人「垂类」列 normalize 后的 token)。
+  # 留空(或不写)的 AI 类别 → 没"优先匹配",直接走 fallback。
+  ai_to_preferred_tags:
+    游戏: [游戏]
+    生活/工具: [生活]
+    # 带货 / 探店 / 评测 / 其他:留空,fallback_to_any 来兜
+  # 优先匹配凑不满项目名额时,是否从同地区池里随便挑(排除已邀请的)。
+  fallback_to_any: true
+  # 邀请节奏(沿用 accept 的 2-5s 随机)。
+  delay_min_sec: 2
+  delay_max_sec: 5
 
 # M5: 自动同步 M3 收集表 → 你自己维护的跟踪表(`tiktok fill`)
 tracking:

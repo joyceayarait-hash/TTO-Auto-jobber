@@ -39,6 +39,24 @@ CREATOR_COLUMNS = [
     "notes",
 ]
 
+INVITE_REPORT_COLUMNS = [
+    "项目名",
+    "项目ID",
+    "国家",
+    "AI类型",
+    "项目名额",
+    "已邀请数",
+    "本次计划数",
+    "达人handle",
+    "达人user_id",
+    "达人标签",
+    "信用分",
+    "匹配层",        # preferred / fallback / —
+    "status",        # planned / invited / skipped:... / invite_failed:...
+    "备注",
+]
+
+
 _TRUTHY = {"y", "yes", "true", "1"}
 _FALSY = {"n", "no", "false", "0", ""}
 
@@ -565,6 +583,93 @@ def _make_url_resolver(primary_key: str, url_format: str, default_region: str):
             region = str(region_raw).strip()
         return url_format.format(project_id=pid, region=region), warning
     return resolve
+
+
+# ---------- M4: invite report ----------
+
+def write_invite_report(plans: list, out_path: Path) -> Path:
+    """
+    Dump a list of match.InvitePlan into an xlsx report.
+
+    Layout: one row per (project × creator) pair. Projects with empty plans
+    (skipped) get one row each with creator fields blank and status set.
+    Imported lazily to keep io_excel module free of the match dependency.
+    """
+    from .match import InvitePlan  # local import — no module-level coupling
+
+    rows: list[dict] = []
+    for plan in plans:
+        if not isinstance(plan, InvitePlan):
+            raise TypeError(f"expected InvitePlan, got {type(plan).__name__}")
+        invited_count = 0  # M4.3 dry-run doesn't yet read history; CLI fills this later
+        if not plan.all_picks:
+            rows.append(_invite_row_skeleton(plan, invited_count) | {
+                "本次计划数": 0,
+                "status": f"skipped: {plan.skipped_reason}" if plan.skipped_reason else "skipped",
+            })
+            continue
+        for creator in plan.preferred:
+            rows.append(_invite_row_skeleton(plan, invited_count) | {
+                "本次计划数": len(plan.all_picks),
+                "达人handle": creator.handle,
+                "达人user_id": creator.user_id,
+                "达人标签": "/".join(sorted(creator.tags)),
+                "信用分": creator.credit_score,
+                "匹配层": "preferred",
+                "status": plan.creator_status.get(creator.handle, "planned"),
+            })
+        for creator in plan.fallback:
+            rows.append(_invite_row_skeleton(plan, invited_count) | {
+                "本次计划数": len(plan.all_picks),
+                "达人handle": creator.handle,
+                "达人user_id": creator.user_id,
+                "达人标签": "/".join(sorted(creator.tags)),
+                "信用分": creator.credit_score,
+                "匹配层": "fallback",
+                "status": plan.creator_status.get(creator.handle, "planned"),
+            })
+
+    df = pd.DataFrame(rows, columns=INVITE_REPORT_COLUMNS)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="invite", index=False)
+        ws = writer.sheets["invite"]
+        ws.freeze_panes = "A2"
+        _style_invite_report(ws, len(rows))
+    return out_path
+
+
+def _invite_row_skeleton(plan, invited_count: int) -> dict:
+    return {
+        "项目名": plan.project_name,
+        "项目ID": plan.project_id,
+        "国家": plan.region_country,
+        "AI类型": plan.ai_category,
+        "项目名额": plan.quota_remaining + invited_count,
+        "已邀请数": invited_count,
+        "本次计划数": 0,
+        "达人handle": "",
+        "达人user_id": "",
+        "达人标签": "",
+        "信用分": "",
+        "匹配层": "",
+        "status": "",
+        "备注": "",
+    }
+
+
+def _style_invite_report(ws, row_count: int) -> None:
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    widths = [24, 22, 10, 12, 8, 8, 8, 22, 22, 28, 8, 12, 22, 30]
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
+    header_fill = PatternFill("solid", fgColor="305496")
+    header_font = Font(bold=True, color="FFFFFF")
+    for cell in ws[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
 
 
 def creators_template_dataframe() -> pd.DataFrame:

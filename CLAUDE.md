@@ -6,32 +6,36 @@
 
 ## 1. 项目是什么
 
-TikTok One 接单半自动化工具。**四段式管线 + 一道人工审核闸门**:让团队在 Windows 上把"抓取候选项目 → 人工 Y/N → 工具自动接受+拒绝 → 自动收集完整信息 → 同步到自己跟踪表"这个每日重复流程自动化,**但接单决策保留人工**。
+TikTok One 接单半自动化工具。**五段式管线 + 一道人工审核闸门**:让团队在 Windows 上把"抓取 → 人工 Y/N → 工具自动接受+拒绝 → 自动收集完整信息 → 同步到自己跟踪表 → 自动匹配并邀请达人"这个每日重复流程自动化,**但接单决策保留人工**。
 
 ```
 [准备] 用户登录好 TikTok One(网络代理用户自己处理)
    ↓
 [1·recon] uv run tiktok scrape
-   抓"等待回复"tab 所有项目 → 翻译描述(中文) → AI 分类(中文枚举) → JSON
+   抓"等待回复"tab → 翻译 → AI 分类(中文枚举) → JSON
    ↓
 [2·review] uv run tiktok make-review
-   生成轻量审核表 → Excel
+   生成轻量审核表 Excel
    ↓
 [人工] Excel 填 accept 列(Y 接 / N 拒 / 空跳过)
    ↓
 [3·process] uv run tiktok process {reviewed.xlsx} --confirm
-   逐单点接受/拒绝 → 切合作 tab → 抓项目ID + region + 完整字段 → 收集表(按月一张)
+   逐单点接受/拒绝 → 切合作 tab → 抓项目ID + region + 完整字段 → 收集表(按月)
    ↓
-[4·fill] uv run tiktok fill --tracking C:\path\to\my-tracking.xlsx --confirm  (M5)
+[4·fill] uv run tiktok fill --tracking xxx.xlsx --confirm           (M5)
    读 M3 收集表 → 原地写进你自己的跟踪表(保留公式 / 状态 / 手填列)
+   ↓
+[5·invite] uv run tiktok invite --confirm                            (M4)
+   今日已接项目 → 按 AI 类别 → 美区达人池里挑 → Playwright 自动点"邀请"
 ```
 
 > ⚠️ **接单不可逆**。`tiktok process` 默认 dry-run,加 `--confirm` 才真执行。
-> ⚠️ **填表不可逆但有保险**。`tiktok fill` 默认 dry-run;`--confirm` 前会强制备份原表到 `data/tracking-backups/`。
+> ⚠️ **填表不可逆但有保险**。`tiktok fill` 默认 dry-run;`--confirm` 前自动备份原表到 `data/tracking-backups/`。
+> ⚠️ **邀请会消耗项目名额**。`tiktok invite` 默认 dry-run(出每日报告 xlsx 让你过目),`--confirm` 才真发邀请。
 
 技术栈:Python 3.11+ / uv / Playwright(persistent context, headed) / pandas + openpyxl / SQLite / Click + Rich / deep-translator / anthropic(Claude API,可选) / openai(DeepSeek 兼容,主用)。
 
-未来(M4+):达人匹配 + 自动邀请达人 + GUI 桌面应用 + 自动更新分发。
+未来(M6+):GUI 桌面应用(PyWebView)+ 自动更新分发。
 
 ---
 
@@ -170,9 +174,10 @@ C:\projects\tiktok-one-auto\
 - **M3.5 · 分发就绪** ✅ — `scripts/install.bat` / `update.bat` / `run.bat`(6 项菜单)
 - **M5 · 跟踪表自动填表** ✅ — `io_excel.fill_tracking_sheet`(原地写入,保留公式/手填列,强制备份);`tiktok fill`
 - **类别中文化** ✅ — LLM 直出 `游戏 / 生活/工具 / 探店 / 带货 / 评测 / 其他`
+- **M4 · 自动邀请达人** ✅(M4.1-M4.4 完成,M4.5 联调 pending) — `match.py` 纯函数(load_creator_pool + plan_invites + 二段 fallback);`scrape/invite.py` Playwright 邀请流(3 状态识别);`tiktok invite`(默认 dry-run + 每日报告 xlsx)。**首次真实运行可能需要微调 selector**(合作 tab 打开抽屉的按钮 selector 暂未抓快照,留了 fallback 询问用户手点)。
 
 ### 待开工
-- **M4 · 自动邀请达人**(M4.1-M4.5):达人池模板 + match.py 纯函数 + `tiktok invite` + Playwright 邀请流。**阻塞**:用户需提供 ≥30 行 `data/creators.xlsx`。
+- **M4.5 · 联调验证**:真页面跑一遍,确认"邀请达人"trigger selector,修任何 NLB 边角问题
 - GUI 桌面应用 + 自动更新(M6+)
 - 多账号 / TikTok One 反爬升级 / LLM A/B 测试
 
@@ -233,7 +238,21 @@ TikTok One 在国内需要代理,**用户自己开梯子**,代码不需要任何
 ### 8.15 M3 收集表有 region 列(用于拼 M5 项目URL)
 `COLLECTION_COLUMNS` 第 4 列 `region` 是从合作 tab 行内项目链接 `?region=us_ttp` 抠出来的。老 M3 数据(2026-05-28 之前抓的)没有这列,M5 fill 会用 `tracking.default_region`(us_ttp)兜底 + warning。
 
-### 8.16 M5 跟踪表填表规则
+### 8.16 M4 达人池实际形态(跟早期 plan 不一样)
+用户的 `data/creators.xlsx` 是按地区分 sheet(美区/法区/英国/印尼/德国/日本/越南),还混了几个项目追踪 sheet(文女士/XLD/GJ)。M4 loader 只读 `runtime.yaml.invite.creator_sheets` 列出的 sheet,其他忽略。垂类字段大小写 + 后缀 + 分隔符不统一(`游戏类 / App类/游戏类 / APP类/游戏类 / 游戏应用类`),`match.normalize_category_tags` 负责清洗成 token set。**156 个美区达人中只有 85 个有"游戏"标签、56 个"生活"** — 别的地区数据稀薄,基本都靠 fallback。
+
+### 8.17 M4 邀请规则锁
+用户决策:**只有 `游戏` 和 `生活/工具` 两个 AI 类别有"精准匹配"**(在 `runtime.yaml.invite.ai_to_preferred_tags`),其他 4 个(带货/探店/评测/其他)**留空走 fallback**(`fallback_to_any: true` 从同区池里随便挑凑名额)。当前**美区独大**,其他地区项目可能因池空而被工具 skip 写到报告里让用户手工处理。
+
+### 8.18 M4 邀请抽屉的 3 种行尾状态
+合作 tab 项目的"邀请达人"抽屉里,每行最右一列的 `<ks-link-1-1-1b>` 有 3 种状态:
+- 文本 `邀请`、无 `aria-disabled` → 可点
+- 文本 `邀请`、`aria-disabled="true"` → 显示但不可点(价格不匹配 / 该达人满了等),tool skip 记 `creator_disabled`
+- 文本 `已邀请`、`aria-disabled="true"` → 已邀请,tool skip 记 `creator_already_invited`
+
+**抽屉打开按钮的 selector 在 invite-flow-snapshots 里没抓到**,M4.4 留了 fallback 询问用户手点。M4.5 联调时拿到真页面 selector 后写死。
+
+### 8.19 M5 跟踪表填表规则
 - 跟踪表 column_map 在 `runtime.yaml.tracking.column_map`,key = 用户表的列名,value = M3 收集表列名或 `@date_only:<col>` / `@project_url` 标记
 - **不在 column_map 里的列绝对不动** — 保护用户手填的"操作人 / 分配达人 / 状态 / 备注"等
 - update 时:collection 值非空才覆盖;空值不覆盖(防误清)

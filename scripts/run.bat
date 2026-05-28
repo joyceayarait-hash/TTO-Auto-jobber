@@ -14,10 +14,11 @@ echo   3. Process decisions        (执行 Y 接受 + N 拒绝)
 echo   4. Show today's LLM cost    (查今日 AI 花费)
 echo   5. Clean stuck browser      (清理残留进程)
 echo   6. Fill tracking sheet      (同步进你的跟踪表)
+echo   7. Invite creators          (今日接的项目自动邀请达人)
 echo   0. Exit
 echo ============================================
 set "choice="
-set /p choice="Select [0-6]: "
+set /p choice="Select [0-7]: "
 
 if "%choice%"=="1" goto scrape
 if "%choice%"=="2" goto review
@@ -25,6 +26,7 @@ if "%choice%"=="3" goto process
 if "%choice%"=="4" goto cost
 if "%choice%"=="5" goto clean
 if "%choice%"=="6" goto fill
+if "%choice%"=="7" goto invite
 if "%choice%"=="0" exit /b 0
 goto menu
 
@@ -95,6 +97,21 @@ set /p confirm="Confirm write? (y/N): "
 if /i "%confirm%"=="y" (
     echo.
     uv run tiktok fill --tracking "%tracking%" --confirm
+)
+echo.
+pause
+goto menu
+
+:invite
+echo.
+echo === DRY RUN: planning today's invites ===
+uv run tiktok invite
+echo.
+set "confirm="
+set /p confirm="Open the report under data\invite-reports\ to review. Confirm and execute invites? (y/N): "
+if /i "%confirm%"=="y" (
+    echo.
+    uv run tiktok invite --confirm
 )
 echo.
 pause
