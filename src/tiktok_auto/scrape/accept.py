@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+import random
+import re
+from collections.abc import Callable
+from datetime import datetime
+
+from .. import paths
+from ..config import ConfigError
+from ..models import AcceptResult, ReviewedOrder
+from .browser import headed_chromium
+from .extract import extract_from_html
+
+ProgressCb = Callable[[str], None]
+LoginWaitCb = Callable[[], None]
+ManualStepCb = Callable[[str], None]
+
+
+class AcceptError(Exception):
+    pass
+
+
+_PROJECT_ID_RE = re.compile(r"\b\d{12,20}\b")
+
+
+def _noop(*_a, **_k) -> None:
+    pass
+
+
+def _require_str(cfg: dict, *path: str) -> str:
+    cur: object = cfg
+    for key in path:
+        if not isinstance(cur, dict) or key not in cur:
+            raise ConfigError(f"runtime.yaml missing required setting: {'.'.join(path)}")
+        cur = cur[key]
+    if not isinstance(cur, str) or not cur.strip():
+        raise ConfigError(
+            f"runtime.yaml setting {'.'.join(path)} is empty — fill it before running."
+        )
+    return cur
+
+
+def match_cooperation_rows(
+    accepted_names: list[str],
+    cooperation_rows: list[dict],
+) -> list[tuple[int, int | None]]:
+    """
+    Pure function: pair each accepted name with a cooperation row index.
+
+    Strategy: cooperation rows are assumed sorted by 更新时间 descending (newest
+    first), so the most-recently-accepted project should be cooperation_rows[0],
+    second-most-recent at [1], etc. We match by name within the candidate set.
+
+    Returns list of (accepted_index, cooperation_index_or_None). Unmatched names
+    get None — caller can mark them as "unmatched" for human follow-up.
+    """
+    used: set[int] = set()
+    pairings: list[tuple[int, int | None]] = []
+    for ai, name in enumerate(accepted_names):
+        match_idx: int | None = None
+        for ci, row in enumerate(cooperation_rows):
+            if ci in used:
+                continue
+            if row.get("project_name", "").strip() == name.strip():
+                match_idx = ci
+                used.add(ci)
+                break
+        pairings.append((ai, match_idx))
+    return pairings
+
+
+def auto_accept(
+    reviewed: list[ReviewedOrder],
+    cfg: dict,
+    on_progress: ProgressCb = _noop,
+    on_login_ready: LoginWaitCb = _noop,
+    on_manual_step: ManualStepCb = _noop,
+) -> list[AcceptResult]:
+    """
+    Browser flow: pending tab → click accept on each Y-row → confirm popover →
+    switch to cooperation tab → sort by 更新时间 desc → capture top K×2 rows →
+    pair by name → open detail drawer for each pairing → extract labels.
+
+    Returns one AcceptResult per Y-row (including failures).
+    """
+    start_url = _require_str(cfg, "scrape", "start_url")
+    user_data_dir = paths.resolve_from_root(_require_str(cfg, "scrape", "user_data_dir"))
+    timeout_ms = int((cfg.get("scrape") or {}).get("page_timeout_sec", 30)) * 1000
+    accept_cfg = cfg.get("accept") or {}
+    delay_min = float(accept_cfg.get("delay_min_sec", 2))
+    delay_max = float(accept_cfg.get("delay_max_sec", 5))
+
+    to_accept = [r for r in reviewed if r.accept]
+    if not to_accept:
+        on_progress("Nothing marked accept=Y. Nothing to do.")
+        return []
+
+    results: list[AcceptResult] = []
+
+    with headed_chromium(user_data_dir, start_url, timeout_ms) as (_ctx, page):
+        on_progress(f"Browser opened at {start_url}.")
+        on_login_ready()
+
+        on_progress("Locating pending rows and clicking accept...")
+        for i, reviewed_order in enumerate(to_accept, 1):
+            res = _accept_one_row(page, reviewed_order, on_progress, i, len(to_accept))
+            results.append(res)
+            _random_sleep(page, delay_min, delay_max)
+
+        successful = [r for r in results if r.status == "accepted"]
+        if not successful:
+            on_progress("No rows were successfully accepted. Skipping cooperation capture.")
+            return results
+
+        on_manual_step(
+            f"Switch to the 合作 tab in the browser, then press Enter "
+            f"to continue. The tool will sort by 更新时间 desc and capture "
+            f"the top {len(successful) * 2} rows."
+        )
+
+        _sort_cooperation_by_update_desc(page, on_progress)
+        page.wait_for_timeout(1500)
+
+        coop_rows = _read_cooperation_rows(page, limit=len(successful) * 2)
+        on_progress(f"Captured {len(coop_rows)} cooperation rows for matching.")
+
+        accepted_names = [r.reviewed.project_name for r in successful]
+        pairings = match_cooperation_rows(accepted_names, coop_rows)
+
+        for accept_idx, coop_idx in pairings:
+            result = successful[accept_idx]
+            if coop_idx is None:
+                result.status = "unmatched"
+                result.error = (
+                    "Could not locate this project in cooperation tab top rows. "
+                    "Check manually."
+                )
+                continue
+            coop = coop_rows[coop_idx]
+            result.project_id = coop.get("project_id", "")
+            try:
+                drawer_html = _open_drawer_and_capture(page, coop_idx)
+                result.labels = extract_from_html(drawer_html)
+                result.status = "matched"
+                on_progress(
+                    f"Matched '{result.reviewed.project_name}' -> "
+                    f"ID {result.project_id} (labels: {len(result.labels)})"
+                )
+            except Exception as exc:
+                result.status = "matched_no_detail"
+                result.error = str(exc)
+                on_progress(
+                    f"Matched '{result.reviewed.project_name}' but drawer open failed: {exc}"
+                )
+
+    return results
+
+
+def _accept_one_row(
+    page,
+    reviewed_order: ReviewedOrder,
+    on_progress: ProgressCb,
+    i: int,
+    total: int,
+) -> AcceptResult:
+    name = reviewed_order.project_name
+    rows = page.locator("tr.byted-Table-Row").all()
+    row = _find_row_by_name(rows, name)
+    if row is None:
+        on_progress(f"[accept {i}/{total}] NOT FOUND {name}")
+        return AcceptResult(reviewed=reviewed_order, status="not_found")
+
+    try:
+        accept_btn = row.locator("button:has-text('接受')").first
+        accept_btn.click(timeout=10000)
+        popover = page.locator(".byted-popover.byted-popover-show").last
+        popover.wait_for(state="visible", timeout=5000)
+        confirm_btn = popover.locator("button.byted-confirm-ok")
+        confirm_btn.click(timeout=5000)
+        popover.wait_for(state="hidden", timeout=8000)
+        on_progress(f"[accept {i}/{total}] OK {name}")
+        return AcceptResult(
+            reviewed=reviewed_order,
+            status="accepted",
+            accepted_at=datetime.now(),
+        )
+    except Exception as exc:
+        on_progress(f"[accept {i}/{total}] FAIL {name}: {exc}")
+        return AcceptResult(reviewed=reviewed_order, status="failed", error=str(exc))
+
+
+def _find_row_by_name(rows: list, name: str):
+    for r in rows:
+        if r.locator("td.byted-Table-Cell").count() == 0:
+            continue
+        first_cell = r.locator("td.byted-Table-Cell").first
+        cell_text = (first_cell.text_content() or "").strip()
+        if name in cell_text:
+            return r
+    return None
+
+
+def _sort_cooperation_by_update_desc(page, on_progress: ProgressCb) -> None:
+    sort_header = page.locator(
+        "th:has(span.byted-Table-HeadCellContentTitle:has-text('更新时间'))"
+    ).first
+    if sort_header.count() == 0:
+        on_progress("WARN: 更新时间 sort header not found; skipping sort.")
+        return
+    button = sort_header.locator("button.byted-TableQueryTrigger")
+    if button.count() == 0:
+        on_progress("WARN: sort trigger button not found in 更新时间 header.")
+        return
+    # byted standard cycle: neutral -> asc -> desc. Click twice from neutral.
+    button.click()
+    page.wait_for_timeout(500)
+    button.click()
+    page.wait_for_timeout(500)
+    on_progress("Sorted cooperation rows by 更新时间 desc.")
+
+
+def _read_cooperation_rows(page, limit: int) -> list[dict]:
+    rows = page.locator("tr.byted-Table-Row").all()
+    rows = [r for r in rows if r.locator("td.byted-Table-Cell").count() > 0]
+    rows = rows[:limit]
+    out: list[dict] = []
+    for r in rows:
+        cells = r.locator("td.byted-Table-Cell").all()
+        first_text = (cells[0].text_content() or "").strip() if cells else ""
+        # First cell layout: image + name + project_id button. Strip ID digits
+        # out of the textual content to derive a clean project_name.
+        m = _PROJECT_ID_RE.search(first_text)
+        project_id = m.group(0) if m else ""
+        project_name = _PROJECT_ID_RE.sub("", first_text).strip()
+        update_time = (cells[7].text_content() or "").strip() if len(cells) > 7 else ""
+        out.append({
+            "project_name": project_name,
+            "project_id": project_id,
+            "update_time": update_time,
+        })
+    return out
+
+
+def _open_drawer_and_capture(page, coop_idx: int) -> str:
+    rows = page.locator("tr.byted-Table-Row").all()
+    rows = [r for r in rows if r.locator("td.byted-Table-Cell").count() > 0]
+    if coop_idx >= len(rows):
+        raise AcceptError(f"cooperation row index {coop_idx} out of bounds")
+    row = rows[coop_idx]
+    row.click()
+    page.wait_for_timeout(1500)
+    # Cooperation tab has a side panel with "查看项目简介" button. Click it.
+    detail_btn = page.locator("button:has-text('查看项目简介')").first
+    if detail_btn.count() == 0:
+        # Fallback: take whatever is on page after row click
+        return page.content()
+    detail_btn.click(timeout=5000)
+    try:
+        page.locator(".byted-drawer-dialog-show").first.wait_for(
+            state="visible", timeout=5000
+        )
+    except Exception:
+        pass
+    try:
+        page.locator(".byted-loading-block").first.wait_for(
+            state="hidden", timeout=10000
+        )
+    except Exception:
+        pass
+    page.wait_for_timeout(400)
+    html = page.content()
+    # Close drawer for next iteration
+    page.keyboard.press("Escape")
+    try:
+        page.locator(".byted-drawer-dialog-show").first.wait_for(
+            state="hidden", timeout=3000
+        )
+    except Exception:
+        pass
+    return html
+
+
+def _random_sleep(page, lo: float, hi: float) -> None:
+    if hi <= 0:
+        return
+    secs = random.uniform(lo, hi)
+    page.wait_for_timeout(int(secs * 1000))

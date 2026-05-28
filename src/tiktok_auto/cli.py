@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from datetime import datetime
 from pathlib import Path
 
 import click
@@ -7,7 +9,8 @@ from rich.console import Console
 
 from . import history, io_excel, paths
 from .config import ConfigError, load_runtime_config
-from .scrape import ScrapeError, scrape_pending
+from .models import Assignment
+from .scrape import AcceptError, ScrapeError, auto_accept, scrape_pending
 
 console = Console()
 
@@ -60,18 +63,151 @@ def scrape(limit: int | None, skip_llm: bool) -> None:
     console.print(f"[green]Wrote {out}[/green]")
 
 
-@cli.command()
-@click.argument("review_a", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def match(review_a: Path) -> None:
-    """[M2] Read reviewed sheet A and emit review sheet B with creator matches."""
-    console.print(f"[yellow]match: not implemented yet (M2). Would read {review_a}[/yellow]")
+@cli.command("make-review")
+@click.argument(
+    "orders_json",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    required=False,
+    default=None,
+)
+@click.option(
+    "--out",
+    "out_path",
+    type=click.Path(path_type=Path),
+    default=None,
+    help="Output xlsx path. Defaults to data/reviews/{date}-review.xlsx.",
+)
+def make_review_cmd(orders_json: Path | None, out_path: Path | None) -> None:
+    """[M2] Read a scrape JSON and emit a lightweight xlsx for human Y/N review."""
+    cfg = _load_cfg()
+    orders_dir = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("orders_dir") or "data/orders"
+    )
+
+    if orders_json is None:
+        candidates = sorted(orders_dir.glob("*-pending.json"))
+        if not candidates:
+            raise click.ClickException(
+                f"No *-pending.json files in {orders_dir}. "
+                "Run `tiktok scrape` first, or pass a path explicitly."
+            )
+        orders_json = candidates[-1]
+        console.print(f"[cyan]Using latest scrape: {orders_json}[/cyan]")
+
+    with orders_json.open("r", encoding="utf-8") as f:
+        orders = json.load(f)
+
+    if out_path is None:
+        reviews_dir = paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("reviews_dir") or "data/reviews"
+        )
+        stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        out_path = reviews_dir / f"{stamp}-review.xlsx"
+
+    history_db = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+    )
+
+    written = io_excel.write_review_sheet(orders, history_db, out_path)
+    console.print(f"[green]Wrote review sheet: {written}[/green]")
+    console.print(
+        f"[cyan]{len(orders)} rows. Fill the 'accept' column with Y/N, "
+        f"then run `tiktok accept {written.name}` (M3, not yet implemented).[/cyan]"
+    )
 
 
-@cli.command()
-@click.argument("review_b", type=click.Path(exists=True, dir_okay=False, path_type=Path))
-def invite(review_b: Path) -> None:
-    """[M3] Read reviewed sheet B and send invites via TikTok One."""
-    console.print(f"[yellow]invite: not implemented yet (M3). Would read {review_b}[/yellow]")
+def _wait_for_manual_step(prompt: str) -> None:
+    console.print(f"\n[yellow]>>> {prompt}[/yellow]")
+    try:
+        input("    Press Enter when done... ")
+    except (EOFError, KeyboardInterrupt) as exc:
+        raise click.Abort() from exc
+
+
+@cli.command("accept")
+@click.argument(
+    "reviewed_xlsx",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--confirm",
+    is_flag=True,
+    help="Actually execute. Without this flag the command is a dry-run.",
+)
+def accept_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
+    """[M3] Read a reviewed xlsx and (when --confirm) auto-accept Y rows on TikTok One."""
+    cfg = _load_cfg()
+
+    reviewed = io_excel.read_review_sheet(reviewed_xlsx)
+    to_accept = [r for r in reviewed if r.accept]
+
+    console.print(
+        f"[cyan]Reviewed file has {len(reviewed)} rows; "
+        f"{len(to_accept)} marked accept=Y.[/cyan]"
+    )
+    for i, r in enumerate(to_accept, 1):
+        console.print(f"  {i}. {r.project_name}  ({r.brand})")
+
+    if not to_accept:
+        console.print("[yellow]Nothing to accept. Done.[/yellow]")
+        return
+
+    if not confirm:
+        console.print(
+            "\n[yellow]Dry-run only. Re-run with --confirm to execute.[/yellow]"
+        )
+        return
+
+    console.print(
+        f"\n[bold red]ABOUT TO ACCEPT {len(to_accept)} ORDERS. "
+        f"This is irreversible.[/bold red]"
+    )
+    try:
+        input("Type Enter to proceed, or Ctrl+C to abort: ")
+    except (EOFError, KeyboardInterrupt) as exc:
+        raise click.Abort() from exc
+
+    try:
+        results = auto_accept(
+            reviewed,
+            cfg,
+            on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+            on_login_ready=_wait_for_login_via_stdin,
+            on_manual_step=_wait_for_manual_step,
+        )
+    except (ConfigError, AcceptError) as e:
+        raise click.ClickException(str(e)) from e
+
+    accepted_dir = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+    )
+    month_xlsx = accepted_dir / f"{datetime.now().strftime('%Y-%m')}-accepted.xlsx"
+    io_excel.append_to_collection(results, month_xlsx)
+
+    history_db = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+    )
+    history.init_db(history_db)
+    for r in results:
+        if r.accepted_at is None:
+            continue
+        history.record_assignment(
+            history_db,
+            Assignment(
+                project_name=r.reviewed.project_name,
+                accepted_at=r.accepted_at,
+                status=r.status,
+                project_id=r.project_id,
+            ),
+        )
+
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r.status] = counts.get(r.status, 0) + 1
+    console.print(f"\n[green]Done. Collection: {month_xlsx}[/green]")
+    console.print(
+        "[cyan]Status counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "[/cyan]"
+    )
 
 
 @cli.command("init-db")

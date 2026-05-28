@@ -30,17 +30,18 @@ def test_history_init_creates_assignments_table(tmp_path):
     assert "assignments" in tables
 
 
-def test_history_record_and_dedup_window(tmp_path):
+def test_history_record_and_creator_dedup_window(tmp_path):
     db = tmp_path / "h.sqlite"
     history.init_db(db)
     history.record_assignment(
         db,
         Assignment(
+            project_name="proj1",
+            accepted_at=datetime.now(),
+            status="accepted",
             project_id="p1",
             creator_id="c1",
-            assigned_at=datetime.now(),
             order_id="o1",
-            status="sent",
         ),
     )
     assigned = history.creators_assigned_in_window(db, "p1", days=7)

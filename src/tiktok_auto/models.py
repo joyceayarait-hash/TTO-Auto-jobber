@@ -7,7 +7,7 @@ from datetime import datetime
 @dataclass
 class Order:
     order_id: str
-    project_id: str
+    project_id: str | None
     title: str
     brand: str
     description: str
@@ -30,8 +30,28 @@ class Creator:
 
 @dataclass
 class Assignment:
-    project_id: str
-    creator_id: str
-    assigned_at: datetime
-    order_id: str
+    project_name: str
+    accepted_at: datetime
     status: str
+    project_id: str | None = None
+    creator_id: str | None = None
+    order_id: str | None = None
+
+
+@dataclass
+class ReviewedOrder:
+    project_name: str
+    brand: str
+    accept: bool
+    notes: str = ""
+    raw: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass
+class AcceptResult:
+    reviewed: ReviewedOrder
+    status: str  # accepted | failed | not_found | matched | unmatched
+    accepted_at: datetime | None = None
+    project_id: str | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    error: str = ""
