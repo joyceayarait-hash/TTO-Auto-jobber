@@ -126,6 +126,10 @@ def auto_accept(
         on_progress(f"Browser opened at {start_url}.")
         on_login_ready()
 
+        if not _click_tab(page, "邀请", on_progress):
+            on_manual_step("Click the '邀请' tab in the browser, then press Enter.")
+        page.wait_for_timeout(500)
+
         on_progress("Locating pending rows and clicking accept...")
         for i, reviewed_order in enumerate(to_accept, 1):
             res = _accept_one_row(page, reviewed_order, on_progress, i, len(to_accept))
@@ -137,11 +141,10 @@ def auto_accept(
             on_progress("No rows were successfully accepted. Skipping cooperation capture.")
             return results
 
-        on_manual_step(
-            f"Switch to the 合作 tab in the browser, then press Enter "
-            f"to continue. The tool will sort by 更新时间 desc and capture "
-            f"the top {len(successful) * 2} rows."
-        )
+        if not _click_tab(page, "合作", on_progress):
+            on_manual_step(
+                "Click the '合作' tab in the browser, then press Enter to continue."
+            )
 
         _sort_cooperation_by_update_desc(page, on_progress)
         page.wait_for_timeout(1500)
