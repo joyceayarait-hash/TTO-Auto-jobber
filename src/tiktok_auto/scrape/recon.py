@@ -70,18 +70,64 @@ def _read_row_cells(row) -> dict[str, str]:
     return out
 
 
+def _save_debug_snapshot(page, label: str) -> Path:
+    snap_dir = paths.data_path(".devtools-snapshots")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    out = snap_dir / f"{ts}-{label}.html"
+    try:
+        html = page.content()
+    except Exception as exc:
+        html = f"<!-- could not capture page content: {exc} -->"
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+def _wait_for_drawer_ready(page) -> None:
+    """Best-effort: wait for the byted drawer to open and content to finish loading."""
+    try:
+        page.locator(".byted-drawer-dialog-show").first.wait_for(
+            state="visible", timeout=5000
+        )
+    except Exception:
+        pass
+    try:
+        page.locator(".byted-loading-block").first.wait_for(
+            state="hidden", timeout=10000
+        )
+    except Exception:
+        pass
+    page.wait_for_timeout(300)
+
+
+def _close_drawer(page) -> None:
+    """Close the byted drawer: try Escape, fallback to clicking the close icon."""
+    page.keyboard.press("Escape")
+    try:
+        page.locator(".byted-drawer-dialog-show").first.wait_for(
+            state="hidden", timeout=3000
+        )
+        return
+    except Exception:
+        pass
+    close_icon = page.locator(".byted-drawer-close-icon").first
+    if close_icon.count() > 0:
+        try:
+            close_icon.click(timeout=2000, force=True)
+            page.locator(".byted-drawer-dialog-show").first.wait_for(
+                state="hidden", timeout=3000
+            )
+        except Exception:
+            pass
+
+
 def _capture_expanded_panel_html(page) -> str:
-    candidates = (
-        ".byted-Table-Row-expanded",
-        ".byted-Table-RowExpanded",
-        "tr.byted-Table-Expanded",
-        ".byted-Table-ExpandedRow",
-    )
-    for sel in candidates:
-        loc = page.locator(sel)
-        if loc.count() > 0:
-            return loc.first.inner_html()
-    return ""
+    """
+    Expanded detail uses a byted-drawer (slides in from the right). We dump
+    full page HTML and let extract_from_html filter the label-value pairs by
+    class — robust against drawer wrapper changes.
+    """
+    return page.content()
 
 
 def scrape_pending(
@@ -111,25 +157,53 @@ def scrape_pending(
     with headed_chromium(user_data_dir, start_url, timeout_ms) as (_ctx, page):
         on_progress(f"Browser opened at {start_url}.")
         on_login_ready()
-        on_progress("Login confirmed. Collecting rows...")
 
-        rows = page.locator("tr.byted-Table-Row").all()
+        on_progress(f"Current URL: {page.url}")
+        on_progress(f"Page title: {page.title()}")
+        on_progress(f"Frames in page: {len(page.frames)}")
+        for fr in page.frames:
+            on_progress(f"  - frame: {fr.url[:120]}")
+
+        try:
+            page.wait_for_selector("tr.byted-Table-Row", timeout=15000)
+        except Exception as exc:
+            snapshot_path = _save_debug_snapshot(page, "no-rows")
+            on_progress(
+                f"Could not find tr.byted-Table-Row within 15s. "
+                f"Saved page HTML to {snapshot_path} for inspection."
+            )
+            raise ScrapeError(
+                "No project rows found. Possible causes: not on the 等待回复 tab, "
+                "wrong selector, or content is inside an iframe. "
+                f"Page HTML snapshot: {snapshot_path}"
+            ) from exc
+
+        on_progress("Login confirmed. Collecting rows...")
+        all_rows = page.locator("tr.byted-Table-Row").all()
+        # Skip header rows (header has <th>, data rows have <td.byted-Table-Cell>).
+        rows = [r for r in all_rows if r.locator("td.byted-Table-Cell").count() > 0]
+        on_progress(
+            f"Total tr.byted-Table-Row matches: {len(all_rows)}; "
+            f"data rows after header filter: {len(rows)}."
+        )
         if limit is not None:
             rows = rows[:limit]
-        on_progress(f"Found {len(rows)} pending rows.")
+        on_progress(f"Will process {len(rows)} rows.")
 
         for i, row in enumerate(rows, 1):
             row_data: dict[str, object] = {}
             try:
                 row_data = dict(_read_row_cells(row))
                 row.click()
-                page.wait_for_timeout(800)
+                _wait_for_drawer_ready(page)
                 panel_html = _capture_expanded_panel_html(page)
-                row_data["_labels"] = extract_from_html(panel_html) if panel_html else {}
+                labels = extract_from_html(panel_html) if panel_html else {}
+                row_data["_labels"] = labels
                 on_progress(
-                    f"[{i}/{len(rows)}] OK {row_data.get('project_name', '?')}"
+                    f"[{i}/{len(rows)}] OK {row_data.get('project_name', '?')} "
+                    f"(labels: {len(labels)})"
                 )
-                row.click()
+                _close_drawer(page)
                 page.wait_for_timeout(300)
             except Exception as exc:
                 row_data["_error"] = str(exc)
