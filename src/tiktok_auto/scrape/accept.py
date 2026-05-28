@@ -71,6 +71,13 @@ def match_cooperation_rows(
 
 def _click_tab(page, tab_text: str, on_progress: ProgressCb) -> bool:
     """Click a tab by its label text; returns True if the tab is active afterwards."""
+    try:
+        page.locator(".byted-tab-bar-item").first.wait_for(state="visible", timeout=8000)
+    except Exception:
+        on_progress(
+            f"WARN: .byted-tab-bar-item not loaded within 8s; cannot auto-click '{tab_text}'."
+        )
+        return False
     tab = page.locator(".byted-tab-bar-item").filter(has_text=tab_text).first
     if tab.count() == 0:
         on_progress(f"WARN: tab '{tab_text}' not found in .byted-tab-bar.")

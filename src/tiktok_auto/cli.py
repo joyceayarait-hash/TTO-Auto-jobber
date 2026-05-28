@@ -9,6 +9,7 @@ from rich.console import Console
 
 from . import history, io_excel, paths
 from .config import ConfigError, load_runtime_config
+from .llm import cost as llm_cost
 from .models import Assignment
 from .scrape import AcceptError, ScrapeError, process_decisions, scrape_pending
 
@@ -225,6 +226,22 @@ def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
     console.print(
         "[cyan]Status counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "[/cyan]"
     )
+
+
+@cli.command("cost")
+def cost_cmd() -> None:
+    """Show today's LLM token cost (groups by currency)."""
+    cfg = _load_cfg()
+    log_path = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("llm_cost_log") or "data/llm-cost.jsonl"
+    )
+    totals = llm_cost.total_today(log_path)
+    if not totals:
+        console.print("[yellow]No LLM usage logged today.[/yellow]")
+        return
+    console.print("[cyan]Today's LLM cost:[/cyan]")
+    for currency, amount in sorted(totals.items()):
+        console.print(f"  {currency}: {amount:.6f}")
 
 
 @cli.command("init-db")

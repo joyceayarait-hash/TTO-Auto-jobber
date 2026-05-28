@@ -1,0 +1,15 @@
+# Default: normalize to LF in repo, native checkout
+* text=auto eol=lf
+
+# Windows batch/cmd scripts must use CRLF or cmd.exe may not run them right
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary types — never normalize
+*.xlsx binary
+*.sqlite binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
