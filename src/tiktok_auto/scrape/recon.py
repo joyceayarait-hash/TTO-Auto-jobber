@@ -8,6 +8,7 @@ from pathlib import Path
 from .. import paths
 from ..config import ConfigError
 from .browser import headed_chromium
+from .enrich import enrich_orders
 from .extract import extract_from_html
 
 
@@ -88,6 +89,7 @@ def scrape_pending(
     limit: int | None = None,
     on_progress: ProgressCb = _noop,
     on_login_ready: LoginWaitCb = _noop,
+    skip_enrich: bool = False,
 ) -> Path:
     """
     Open headed Chromium, wait for user-confirmed login, then iterate rows on
@@ -133,6 +135,10 @@ def scrape_pending(
                 row_data["_error"] = str(exc)
                 on_progress(f"[{i}/{len(rows)}] FAIL {exc}")
             orders.append(row_data)
+
+    if not skip_enrich:
+        on_progress("Enriching with translation + AI classify...")
+        enrich_orders(orders, cfg, on_progress=on_progress)
 
     out = write_orders_json(orders, orders_dir)
     on_progress(f"Wrote {out}")

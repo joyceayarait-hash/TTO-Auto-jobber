@@ -39,7 +39,12 @@ def _wait_for_login_via_stdin() -> None:
 
 @cli.command()
 @click.option("--limit", type=int, default=None, help="Only fetch the first N orders (debug).")
-def scrape(limit: int | None) -> None:
+@click.option(
+    "--skip-llm",
+    is_flag=True,
+    help="Skip translation + AI classification (for testing scrape only).",
+)
+def scrape(limit: int | None, skip_llm: bool) -> None:
     """[M1] Open headed Chromium, wait for login, then scrape pending tab to JSON."""
     cfg = _load_cfg()
     try:
@@ -48,6 +53,7 @@ def scrape(limit: int | None) -> None:
             limit=limit,
             on_progress=lambda msg: console.print(f"[cyan]{msg}[/cyan]"),
             on_login_ready=_wait_for_login_via_stdin,
+            skip_enrich=skip_llm,
         )
     except (ConfigError, ScrapeError) as e:
         raise click.ClickException(str(e)) from e
