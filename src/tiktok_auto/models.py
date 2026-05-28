@@ -42,15 +42,20 @@ class Assignment:
 class ReviewedOrder:
     project_name: str
     brand: str
-    accept: bool
+    decision: str  # "accept" | "reject" | "skip"
     notes: str = ""
     raw: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def accept(self) -> bool:
+        return self.decision == "accept"
 
 
 @dataclass
 class AcceptResult:
     reviewed: ReviewedOrder
-    status: str  # accepted | failed | not_found | matched | unmatched
+    # accepted | rejected | failed | not_found | matched | unmatched | matched_no_detail
+    status: str
     accepted_at: datetime | None = None
     project_id: str | None = None
     labels: dict[str, str] = field(default_factory=dict)

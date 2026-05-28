@@ -125,7 +125,12 @@ def read_review_sheet(path: Path) -> list[ReviewedOrder]:
             accept_raw = ""
         else:
             accept_raw = str(accept_val).strip().lower()
-        accept = accept_raw in {"y", "yes", "true", "1", "是"}
+        if accept_raw in {"y", "yes", "true", "1", "是"}:
+            decision = "accept"
+        elif accept_raw in {"n", "no", "false", "0", "否"}:
+            decision = "reject"
+        else:
+            decision = "skip"
 
         notes_val = record.get("notes")
         notes = "" if (notes_val is None or pd.isna(notes_val)) else str(notes_val).strip()
@@ -134,7 +139,7 @@ def read_review_sheet(path: Path) -> list[ReviewedOrder]:
             ReviewedOrder(
                 project_name=project_name,
                 brand=brand,
-                accept=accept,
+                decision=decision,
                 notes=notes,
                 raw={k: v for k, v in record.items() if not pd.isna(v)},
             )

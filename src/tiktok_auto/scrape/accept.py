@@ -94,7 +94,10 @@ def _click_tab(page, tab_text: str, on_progress: ProgressCb) -> bool:
     return ok
 
 
-def auto_accept(
+_ACTION_TO_STATUS = {"接受": "accepted", "拒绝": "rejected"}
+
+
+def process_decisions(
     reviewed: list[ReviewedOrder],
     cfg: dict,
     on_progress: ProgressCb = _noop,
@@ -102,11 +105,11 @@ def auto_accept(
     on_manual_step: ManualStepCb = _noop,
 ) -> list[AcceptResult]:
     """
-    Browser flow: pending tab → click accept on each Y-row → confirm popover →
-    switch to cooperation tab → sort by 更新时间 desc → capture top K×2 rows →
-    pair by name → open detail drawer for each pairing → extract labels.
+    Browser flow: for each row decision in Excel order, click 接受 or 拒绝 and
+    confirm the popover. Then switch to cooperation tab and capture full detail
+    for the accepted rows.
 
-    Returns one AcceptResult per Y-row (including failures).
+    Returns one AcceptResult per non-skip row (accepts + rejects + failures).
     """
     start_url = _require_str(cfg, "scrape", "start_url")
     user_data_dir = paths.resolve_from_root(_require_str(cfg, "scrape", "user_data_dir"))
@@ -115,9 +118,9 @@ def auto_accept(
     delay_min = float(accept_cfg.get("delay_min_sec", 2))
     delay_max = float(accept_cfg.get("delay_max_sec", 5))
 
-    to_accept = [r for r in reviewed if r.accept]
-    if not to_accept:
-        on_progress("Nothing marked accept=Y. Nothing to do.")
+    actionable = [r for r in reviewed if r.decision in ("accept", "reject")]
+    if not actionable:
+        on_progress("Nothing marked accept=Y or accept=N. Nothing to do.")
         return []
 
     results: list[AcceptResult] = []
@@ -130,15 +133,20 @@ def auto_accept(
             on_manual_step("Click the '邀请' tab in the browser, then press Enter.")
         page.wait_for_timeout(500)
 
-        on_progress("Locating pending rows and clicking accept...")
-        for i, reviewed_order in enumerate(to_accept, 1):
-            res = _accept_one_row(page, reviewed_order, on_progress, i, len(to_accept))
+        on_progress(
+            f"Processing {len(actionable)} decisions "
+            f"({sum(1 for r in actionable if r.decision == 'accept')} accept, "
+            f"{sum(1 for r in actionable if r.decision == 'reject')} reject)..."
+        )
+        for i, ro in enumerate(actionable, 1):
+            action = "接受" if ro.decision == "accept" else "拒绝"
+            res = _execute_action_in_row(page, ro, action, on_progress, i, len(actionable))
             results.append(res)
             _random_sleep(page, delay_min, delay_max)
 
-        successful = [r for r in results if r.status == "accepted"]
-        if not successful:
-            on_progress("No rows were successfully accepted. Skipping cooperation capture.")
+        accepted = [r for r in results if r.status == "accepted"]
+        if not accepted:
+            on_progress("No accepts succeeded. Skipping cooperation capture.")
             return results
 
         if not _click_tab(page, "合作", on_progress):
@@ -149,14 +157,14 @@ def auto_accept(
         _sort_cooperation_by_update_desc(page, on_progress)
         page.wait_for_timeout(1500)
 
-        coop_rows = _read_cooperation_rows(page, limit=len(successful) * 2)
+        coop_rows = _read_cooperation_rows(page, limit=len(accepted) * 2)
         on_progress(f"Captured {len(coop_rows)} cooperation rows for matching.")
 
-        accepted_names = [r.reviewed.project_name for r in successful]
+        accepted_names = [r.reviewed.project_name for r in accepted]
         pairings = match_cooperation_rows(accepted_names, coop_rows)
 
         for accept_idx, coop_idx in pairings:
-            result = successful[accept_idx]
+            result = accepted[accept_idx]
             if coop_idx is None:
                 result.status = "unmatched"
                 result.error = (
@@ -184,36 +192,39 @@ def auto_accept(
     return results
 
 
-def _accept_one_row(
+def _execute_action_in_row(
     page,
     reviewed_order: ReviewedOrder,
+    action_text: str,
     on_progress: ProgressCb,
     i: int,
     total: int,
 ) -> AcceptResult:
+    """action_text is '接受' or '拒绝' — drives both the row button and the success label."""
     name = reviewed_order.project_name
+    success_status = _ACTION_TO_STATUS.get(action_text, "failed")
     rows = page.locator("tr.byted-Table-Row").all()
     row = _find_row_by_name(rows, name)
     if row is None:
-        on_progress(f"[accept {i}/{total}] NOT FOUND {name}")
+        on_progress(f"[{action_text} {i}/{total}] NOT FOUND {name}")
         return AcceptResult(reviewed=reviewed_order, status="not_found")
 
     try:
-        accept_btn = row.locator("button:has-text('接受')").first
-        accept_btn.click(timeout=10000)
+        action_btn = row.locator(f"button:has-text('{action_text}')").first
+        action_btn.click(timeout=10000)
         popover = page.locator(".byted-popover.byted-popover-show").last
         popover.wait_for(state="visible", timeout=5000)
         confirm_btn = popover.locator("button.byted-confirm-ok")
         confirm_btn.click(timeout=5000)
         popover.wait_for(state="hidden", timeout=8000)
-        on_progress(f"[accept {i}/{total}] OK {name}")
+        on_progress(f"[{action_text} {i}/{total}] OK {name}")
         return AcceptResult(
             reviewed=reviewed_order,
-            status="accepted",
+            status=success_status,
             accepted_at=datetime.now(),
         )
     except Exception as exc:
-        on_progress(f"[accept {i}/{total}] FAIL {name}: {exc}")
+        on_progress(f"[{action_text} {i}/{total}] FAIL {name}: {exc}")
         return AcceptResult(reviewed=reviewed_order, status="failed", error=str(exc))
 
 

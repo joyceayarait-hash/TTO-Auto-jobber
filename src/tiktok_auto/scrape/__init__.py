@@ -1,10 +1,10 @@
-from .accept import AcceptError, auto_accept, match_cooperation_rows
+from .accept import AcceptError, match_cooperation_rows, process_decisions
 from .recon import ScrapeError, scrape_pending
 
 __all__ = [
     "AcceptError",
     "ScrapeError",
-    "auto_accept",
     "match_cooperation_rows",
+    "process_decisions",
     "scrape_pending",
 ]

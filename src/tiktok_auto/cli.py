@@ -10,7 +10,7 @@ from rich.console import Console
 from . import history, io_excel, paths
 from .config import ConfigError, load_runtime_config
 from .models import Assignment
-from .scrape import AcceptError, ScrapeError, auto_accept, scrape_pending
+from .scrape import AcceptError, ScrapeError, process_decisions, scrape_pending
 
 console = Console()
 
@@ -124,7 +124,7 @@ def _wait_for_manual_step(prompt: str) -> None:
         raise click.Abort() from exc
 
 
-@cli.command("accept")
+@cli.command("process")
 @click.argument(
     "reviewed_xlsx",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -134,22 +134,31 @@ def _wait_for_manual_step(prompt: str) -> None:
     is_flag=True,
     help="Actually execute. Without this flag the command is a dry-run.",
 )
-def accept_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
-    """[M3] Read a reviewed xlsx and (when --confirm) auto-accept Y rows on TikTok One."""
+def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
+    """[M3] Execute review decisions: accept rows marked Y, reject rows marked N."""
     cfg = _load_cfg()
 
     reviewed = io_excel.read_review_sheet(reviewed_xlsx)
-    to_accept = [r for r in reviewed if r.accept]
+    to_accept = [r for r in reviewed if r.decision == "accept"]
+    to_reject = [r for r in reviewed if r.decision == "reject"]
+    to_skip = [r for r in reviewed if r.decision == "skip"]
 
     console.print(
-        f"[cyan]Reviewed file has {len(reviewed)} rows; "
-        f"{len(to_accept)} marked accept=Y.[/cyan]"
+        f"[cyan]Reviewed file has {len(reviewed)} rows: "
+        f"{len(to_accept)} accept (Y), {len(to_reject)} reject (N), "
+        f"{len(to_skip)} skip (blank).[/cyan]"
     )
-    for i, r in enumerate(to_accept, 1):
-        console.print(f"  {i}. {r.project_name}  ({r.brand})")
+    if to_accept:
+        console.print("[green]Will ACCEPT:[/green]")
+        for i, r in enumerate(to_accept, 1):
+            console.print(f"  {i}. {r.project_name}  ({r.brand})")
+    if to_reject:
+        console.print("[red]Will REJECT:[/red]")
+        for i, r in enumerate(to_reject, 1):
+            console.print(f"  {i}. {r.project_name}  ({r.brand})")
 
-    if not to_accept:
-        console.print("[yellow]Nothing to accept. Done.[/yellow]")
+    if not to_accept and not to_reject:
+        console.print("[yellow]No actionable rows. Done.[/yellow]")
         return
 
     if not confirm:
@@ -159,7 +168,7 @@ def accept_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
         return
 
     console.print(
-        f"\n[bold red]ABOUT TO ACCEPT {len(to_accept)} ORDERS. "
+        f"\n[bold red]ABOUT TO ACCEPT {len(to_accept)} AND REJECT {len(to_reject)} ORDERS. "
         f"This is irreversible.[/bold red]"
     )
     try:
@@ -168,7 +177,7 @@ def accept_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
         raise click.Abort() from exc
 
     try:
-        results = auto_accept(
+        results = process_decisions(
             reviewed,
             cfg,
             on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
@@ -178,11 +187,16 @@ def accept_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
     except (ConfigError, AcceptError) as e:
         raise click.ClickException(str(e)) from e
 
+    accepted_results = [
+        r for r in results
+        if r.status in ("accepted", "matched", "matched_no_detail")
+    ]
     accepted_dir = paths.resolve_from_root(
         (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
     )
     month_xlsx = accepted_dir / f"{datetime.now().strftime('%Y-%m')}-accepted.xlsx"
-    io_excel.append_to_collection(results, month_xlsx)
+    if accepted_results:
+        io_excel.append_to_collection(accepted_results, month_xlsx)
 
     history_db = paths.resolve_from_root(
         (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
@@ -204,7 +218,10 @@ def accept_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
     counts: dict[str, int] = {}
     for r in results:
         counts[r.status] = counts.get(r.status, 0) + 1
-    console.print(f"\n[green]Done. Collection: {month_xlsx}[/green]")
+    if accepted_results:
+        console.print(f"\n[green]Done. Collection: {month_xlsx}[/green]")
+    else:
+        console.print("\n[green]Done. (No accepts succeeded, so no collection update.)[/green]")
     console.print(
         "[cyan]Status counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "[/cyan]"
     )
