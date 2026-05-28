@@ -48,3 +48,34 @@ llm:
     api_key_env: DEEPSEEK_API_KEY
     base_url: https://api.deepseek.com
     max_tokens: 256
+
+# M5: 自动同步 M3 收集表 → 你自己维护的跟踪表(`tiktok fill`)
+tracking:
+  # 跟踪表里唯一识别一条项目的列。建议保持「项目ID」。
+  primary_key: 项目ID
+  # 表头所在行(从 1 开始)
+  header_row: 1
+  # 备份目录(每次 fill 前强制完整复制一份原表到此处)
+  backup_dir: data/tracking-backups
+  # 构造 M 列「项目网址」用的模板;{project_id} {region} 是占位符
+  url_format: "https://ads.tiktok.com/creative/forpartners/management/campaigns/{project_id}?region={region}&filter=%7B%7D"
+  # 老 M3 数据(M5前备2 之前抓的)没 region 字段,这里兜底
+  default_region: us_ttp
+  # 跟踪表列名 → M3 收集表列名(直接复制),或特殊标记:
+  #   @date_only:<col>   把 ISO 时间戳格式化成 YYYY-MM-DD 日期单元格
+  #   @project_url       拼装 url_format 里的 URL
+  # 不在 column_map 里的跟踪表列(如「操作人」「分配达人」「分配达人操作人」)
+  # M5 一概不动 — 保护你手填的状态 / 公式 / 备注。
+  column_map:
+    项目名称: 项目名
+    项目ID: 项目ID
+    邀请日期: "@date_only:接受时间"
+    国家: 国家
+    语言: 语言
+    品牌名称: 品牌
+    项目描述: 项目描述(中文)
+    类别: AI 类型
+    项目名额: 名额
+    达人类别: 达人类别
+    粉丝性别: 粉丝性别
+    项目网址: "@project_url"

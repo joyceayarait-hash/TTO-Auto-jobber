@@ -6,26 +6,30 @@
 
 ## 1. 项目是什么
 
-TikTok One 接单半自动化工具。**三段式管线 + 一道人工审核闸门**:让团队在 Windows 上把"抓取候选项目 → 人工 Y/N → 工具自动接单 → 自动收集完整信息"这个每日重复流程自动化,**但接单决策保留人工**。
+TikTok One 接单半自动化工具。**四段式管线 + 一道人工审核闸门**:让团队在 Windows 上把"抓取候选项目 → 人工 Y/N → 工具自动接受+拒绝 → 自动收集完整信息 → 同步到自己跟踪表"这个每日重复流程自动化,**但接单决策保留人工**。
 
 ```
 [准备] 用户登录好 TikTok One(网络代理用户自己处理)
    ↓
 [1·recon] uv run tiktok scrape
-   抓"等待回复"tab 所有项目 → 翻译描述(中文) → AI 分类 → JSON
+   抓"等待回复"tab 所有项目 → 翻译描述(中文) → AI 分类(中文枚举) → JSON
    ↓
-[2·review] uv run tiktok make-review {orders.json}
+[2·review] uv run tiktok make-review
    生成轻量审核表 → Excel
    ↓
-[人工] Excel 填 accept 列(Y/N)
+[人工] Excel 填 accept 列(Y 接 / N 拒 / 空跳过)
    ↓
-[3·accept] uv run tiktok accept {reviewed.xlsx} --confirm
-   逐单点接受按钮 → 切合作 tab → 抓项目ID + 完整字段 → 收集表(按月一张)
+[3·process] uv run tiktok process {reviewed.xlsx} --confirm
+   逐单点接受/拒绝 → 切合作 tab → 抓项目ID + region + 完整字段 → 收集表(按月一张)
+   ↓
+[4·fill] uv run tiktok fill --tracking C:\path\to\my-tracking.xlsx --confirm  (M5)
+   读 M3 收集表 → 原地写进你自己的跟踪表(保留公式 / 状态 / 手填列)
 ```
 
-> ⚠️ **接单不可逆**。`tiktok accept` 默认 dry-run,加 `--confirm` 才真执行。
+> ⚠️ **接单不可逆**。`tiktok process` 默认 dry-run,加 `--confirm` 才真执行。
+> ⚠️ **填表不可逆但有保险**。`tiktok fill` 默认 dry-run;`--confirm` 前会强制备份原表到 `data/tracking-backups/`。
 
-技术栈:Python 3.11+ / uv / Playwright(persistent context, headed) / pandas + openpyxl / SQLite / Click + Rich / deep-translator / anthropic(Claude API,主) / openai(DeepSeek 备)。
+技术栈:Python 3.11+ / uv / Playwright(persistent context, headed) / pandas + openpyxl / SQLite / Click + Rich / deep-translator / anthropic(Claude API,可选) / openai(DeepSeek 兼容,主用)。
 
 未来(M4+):达人匹配 + 自动邀请达人 + GUI 桌面应用 + 自动更新分发。
 
@@ -78,7 +82,7 @@ Order(scrape 阶段)
   solution_type     # 页面"解决方案类型"
   required_creators # 页面"项目名额"
   time_remaining    # 页面剩余时间(如 "22h" / "In 2d 23h")
-  ai_category       # AI 分类结果:game / lifestyle_app / 探店 / 带货 / 评测 / ...
+  ai_category       # AI 分类结果(中文枚举):游戏 / 生活/工具 / 探店 / 带货 / 评测 / 其他
   ai_reason         # AI 给的简短理由(一两句)
   ai_confidence     # 0.0-1.0
   raw               # 整页 label-value dict,保留以防漏字段
@@ -123,7 +127,8 @@ C:\projects\tiktok-one-auto\
 │   ├── creators.xlsx     # M4+ 才用
 │   ├── orders/           # M1 scrape 输出 JSON
 │   ├── reviews/          # M2 审核表
-│   ├── accepted/         # M3 收集表(按月一张)
+│   ├── accepted/         # M3 收集表(按月一张,23 列含 region)
+│   ├── tracking-backups/ # M5 fill 前自动备份用户跟踪表
 │   ├── history.sqlite    # M2/M3 去重 + 历史
 │   ├── llm-cost.jsonl    # M1 起,每次 LLM 调用一行
 │   ├── translate-cache.sqlite # M1 起,翻译缓存
@@ -158,21 +163,17 @@ C:\projects\tiktok-one-auto\
 ## 6. 进度状态
 
 ### 已完成
-- **M0 · 骨架** ✅ — pyproject / .gitignore / 3 个 yaml / models / history / io_excel / cli stub / init-db + init-creators-template / smoke test。`uv sync && uv run tiktok --help` 跑通。
-- **M1a Phase A**(部分,**需重构**) — 已写 `scrape.py` 框架(launch + 等登录 + 落盘 + selector 校验)和 `tests/test_scrape.py`。**违反新架构原则 #7/#8**(有 input/print),将在 commit C 拆进 `scrape/` 子包并去除 CLI 依赖。
+- **M0 · 骨架** ✅
+- **M1 · Recon Scrape** ✅ — `scrape/recon.py` 抓"等待回复"tab + translate + classify;`tiktok scrape`
+- **M2 · Review Sheet** ✅ — `io_excel.write_review_sheet` + 7 日同名计数;`tiktok make-review`
+- **M3 · Auto-Accept + 拒绝 + 合作 Tab 收集** ✅ — `scrape/accept.py` process_decisions(Y 接 + N 拒一站式);收集表 23 列含 region
+- **M3.5 · 分发就绪** ✅ — `scripts/install.bat` / `update.bat` / `run.bat`(6 项菜单)
+- **M5 · 跟踪表自动填表** ✅ — `io_excel.fill_tracking_sheet`(原地写入,保留公式/手填列,强制备份);`tiktok fill`
+- **类别中文化** ✅ — LLM 直出 `游戏 / 生活/工具 / 探店 / 带货 / 评测 / 其他`
 
-### 进行中 / 未完成
-- **commit A**(本次):重写 CLAUDE.md(本文件就是)+ pyproject 加 deps + runtime.yaml 加 llm/translate 节 + .gitignore 加 devtools-snapshots
-- **commit B**(架构基础):`paths.py` / `config.py` / `translate.py` / `llm/*` 落地,不改业务行为
-- **commit C**(scrape 重构):旧 `scrape.py` 拆 `scrape/{browser,extract,recon}.py`,严格遵守架构原则
-- **commit D**(M1):接 translate + classify 进 recon → JSON
-- **commit E**(M2):审核表生成 + history.same_name_in_window
-- **commit F-G**(M3):auto-accept + 合作 tab 抓 + 收集表
-- **commit H**(M3.5):install.bat / update.bat / run.bat + README "同事使用指南"
-
-### 搁置(M4+)
-- 达人匹配 + 自动邀请达人(原 CLAUDE.md M2/M3)
-- GUI 桌面应用 + 自动更新
+### 待开工
+- **M4 · 自动邀请达人**(M4.1-M4.5):达人池模板 + match.py 纯函数 + `tiktok invite` + Playwright 邀请流。**阻塞**:用户需提供 ≥30 行 `data/creators.xlsx`。
+- GUI 桌面应用 + 自动更新(M6+)
 - 多账号 / TikTok One 反爬升级 / LLM A/B 测试
 
 ---
@@ -181,7 +182,7 @@ C:\projects\tiktok-one-auto\
 
 新会话在本项目根目录启动后,告诉它:
 
-> 继续按 `/home/jiarubat/.claude/plans/toasty-purring-wren.md` 推进。先读 CLAUDE.md 现状,然后从 §6 进度的"未完成"清单依次往下走。每完成一个 commit 就 (1) 跑 `uv run pytest && uv run ruff check .` (2) 用 TodoWrite 更新进度 (3) 让我 git commit 后再开下一步。
+> 继续按 `/home/jiarubat/.claude/plans/toasty-purring-wren.md` 推进。先读 CLAUDE.md §6 进度,从"待开工"清单(目前是 M4)依次往下走。每完成一个 commit 就 (1) 跑 `uv run pytest && uv run ruff check .` (2) 用 TodoWrite 更新进度 (3) 让我 git commit 后再开下一步。
 
 ---
 
@@ -225,3 +226,17 @@ TikTok One 在国内需要代理,**用户自己开梯子**,代码不需要任何
 
 ### 8.13 同名项目可以有不同 ID
 "同品牌-同项目名-不同 ID = 不同项目,不冲突"。所以 scrape 阶段去重看 `project_name`,接受后看 `project_id`(不同 ID 是不同记录入 assignments)。
+
+### 8.14 ai_category 是中文枚举
+`config/prompts/classify.txt` 强制 LLM 输出 6 个中文值之一:`游戏 / 生活/工具 / 探店 / 带货 / 评测 / 其他`。下游(审核表、收集表、用户跟踪表)原样透传中文。不要在代码里写 `if ai_category == "game"` 这种英文 key 判断 — 测试和真实数据都已切到中文。
+
+### 8.15 M3 收集表有 region 列(用于拼 M5 项目URL)
+`COLLECTION_COLUMNS` 第 4 列 `region` 是从合作 tab 行内项目链接 `?region=us_ttp` 抠出来的。老 M3 数据(2026-05-28 之前抓的)没有这列,M5 fill 会用 `tracking.default_region`(us_ttp)兜底 + warning。
+
+### 8.16 M5 跟踪表填表规则
+- 跟踪表 column_map 在 `runtime.yaml.tracking.column_map`,key = 用户表的列名,value = M3 收集表列名或 `@date_only:<col>` / `@project_url` 标记
+- **不在 column_map 里的列绝对不动** — 保护用户手填的"操作人 / 分配达人 / 状态 / 备注"等
+- update 时:collection 值非空才覆盖;空值不覆盖(防误清)
+- add 时(新项目ID):直接追加到末尾,按 column_map 填值,其他列留空
+- 写入前强制备份原表到 `data/tracking-backups/{name}.{YYYYMMDD-HHMMSS}.bak.xlsx`;备份失败则整个 fill abort
+- Excel 打开原表时写入会 PermissionError → 友好提示让用户关 Excel 再跑,备份保留

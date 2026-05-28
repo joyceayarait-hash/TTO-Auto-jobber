@@ -21,6 +21,7 @@ class AcceptError(Exception):
 
 
 _PROJECT_ID_RE = re.compile(r"\b\d{12,20}\b")
+_REGION_QUERY_RE = re.compile(r"[?&]region=([a-zA-Z0-9_-]+)")
 
 
 def _noop(*_a, **_k) -> None:
@@ -181,6 +182,7 @@ def process_decisions(
                 continue
             coop = coop_rows[coop_idx]
             result.project_id = coop.get("project_id", "")
+            result.region = coop.get("region", "")
             try:
                 drawer_html = _open_drawer_and_capture(page, coop_idx)
                 result.labels = extract_from_html(drawer_html)
@@ -269,6 +271,8 @@ def _read_cooperation_rows(page, limit: int) -> list[dict]:
     rows = page.locator("tr.byted-Table-Row").all()
     rows = [r for r in rows if r.locator("td.byted-Table-Cell").count() > 0]
     rows = rows[:limit]
+    page_url = page.url or ""
+    fallback_region = _parse_region(page_url)
     out: list[dict] = []
     for r in rows:
         cells = r.locator("td.byted-Table-Cell").all()
@@ -283,8 +287,27 @@ def _read_cooperation_rows(page, limit: int) -> list[dict]:
             "project_name": project_name,
             "project_id": project_id,
             "update_time": update_time,
+            "region": _extract_region_from_row(r) or fallback_region,
         })
     return out
+
+
+def _extract_region_from_row(row) -> str:
+    """Walk anchor hrefs in the row, pull the first '?region=xxx' slug seen."""
+    links = row.locator("a[href*='region=']").all()
+    for link in links:
+        href = link.get_attribute("href") or ""
+        region = _parse_region(href)
+        if region:
+            return region
+    return ""
+
+
+def _parse_region(url: str) -> str:
+    if not url:
+        return ""
+    m = _REGION_QUERY_RE.search(url)
+    return m.group(1) if m else ""
 
 
 def _open_drawer_and_capture(page, coop_idx: int) -> str:

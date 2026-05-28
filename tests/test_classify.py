@@ -12,15 +12,15 @@ from tiktok_auto.llm.classify import (
 
 
 def test_parse_response_plain_json():
-    txt = '{"category": "game", "reason": "RPG card game", "confidence": 0.9}'
+    txt = '{"category": "游戏", "reason": "RPG card game", "confidence": 0.9}'
     out = parse_response(txt)
-    assert out == Classification("game", "RPG card game", 0.9)
+    assert out == Classification("游戏", "RPG card game", 0.9)
 
 
 def test_parse_response_strips_markdown_fence():
-    txt = '```json\n{"category": "lifestyle_app", "reason": "fitness app", "confidence": 0.7}\n```'
+    txt = '```json\n{"category": "生活/工具", "reason": "fitness app", "confidence": 0.7}\n```'
     out = parse_response(txt)
-    assert out.category == "lifestyle_app"
+    assert out.category == "生活/工具"
     assert out.confidence == 0.7
 
 
@@ -31,9 +31,9 @@ def test_parse_response_strips_plain_fence():
 
 
 def test_parse_response_missing_fields_defaults_safely():
-    txt = '{"category": "other"}'
+    txt = '{"category": "其他"}'
     out = parse_response(txt)
-    assert out.category == "other"
+    assert out.category == "其他"
     assert out.reason == ""
     assert out.confidence == 0.0
 
@@ -74,7 +74,7 @@ def test_classify_fills_template_and_records_cost(tmp_path):
         "Project: {project_name}\nBrand: {brand}\nDesc: {description}\nTT: {tiktok_category}"
     )
     provider = FakeProvider(
-        '{"category": "game", "reason": "mobile RPG", "confidence": 0.85}'
+        '{"category": "游戏", "reason": "mobile RPG", "confidence": 0.85}'
     )
     cost_log = tmp_path / "cost.jsonl"
     result = classify(
@@ -86,7 +86,7 @@ def test_classify_fills_template_and_records_cost(tmp_path):
         tiktok_category="游戏",
         cost_log=cost_log,
     )
-    assert result == Classification("game", "mobile RPG", 0.85)
+    assert result == Classification("游戏", "mobile RPG", 0.85)
     assert "Clash X" in provider.last_user
     assert "Lilith" in provider.last_user
     assert cost_log.exists()
@@ -95,8 +95,8 @@ def test_classify_fills_template_and_records_cost(tmp_path):
 
 def test_classify_no_cost_log_does_not_record():
     provider = FakeProvider(
-        '{"category": "other", "reason": "n/a", "confidence": 0.1}'
+        '{"category": "其他", "reason": "n/a", "confidence": 0.1}'
     )
     template = "Project: {project_name} / {brand} / {description} / {tiktok_category}"
     result = classify(provider, template, "p", "b", "d", "t", cost_log=None)
-    assert result.category == "other"
+    assert result.category == "其他"

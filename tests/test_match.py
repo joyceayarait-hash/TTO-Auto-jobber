@@ -1,6 +1,21 @@
 from __future__ import annotations
 
-from tiktok_auto.scrape.accept import match_cooperation_rows
+from tiktok_auto.scrape.accept import _parse_region, match_cooperation_rows
+
+
+def test_parse_region_from_typical_tiktok_one_url():
+    url = "https://ads.tiktok.com/creative/forpartners/management/campaigns/7624126815286902798?region=us_ttp&filter=%7B%7D"
+    assert _parse_region(url) == "us_ttp"
+
+
+def test_parse_region_handles_other_locales():
+    assert _parse_region("/foo?region=jp_ttp&x=1") == "jp_ttp"
+    assert _parse_region("/foo?x=1&region=id_ttp") == "id_ttp"
+
+
+def test_parse_region_returns_empty_when_absent():
+    assert _parse_region("https://example.com/foo") == ""
+    assert _parse_region("") == ""
 
 
 def _coop(name: str, pid: str = "0"):

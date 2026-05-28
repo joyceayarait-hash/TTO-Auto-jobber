@@ -13,16 +13,18 @@ echo   2. Make review sheet        (生成审核 Excel)
 echo   3. Process decisions        (执行 Y 接受 + N 拒绝)
 echo   4. Show today's LLM cost    (查今日 AI 花费)
 echo   5. Clean stuck browser      (清理残留进程)
+echo   6. Fill tracking sheet      (同步进你的跟踪表)
 echo   0. Exit
 echo ============================================
 set "choice="
-set /p choice="Select [0-5]: "
+set /p choice="Select [0-6]: "
 
 if "%choice%"=="1" goto scrape
 if "%choice%"=="2" goto review
 if "%choice%"=="3" goto process
 if "%choice%"=="4" goto cost
 if "%choice%"=="5" goto clean
+if "%choice%"=="6" goto fill
 if "%choice%"=="0" exit /b 0
 goto menu
 
@@ -75,6 +77,25 @@ goto menu
 :cost
 echo.
 uv run tiktok cost
+echo.
+pause
+goto menu
+
+:fill
+echo.
+set "tracking="
+set /p tracking="Enter full path of your tracking xlsx (e.g. C:\Users\me\Desktop\tracking.xlsx): "
+if "%tracking%"=="" goto menu
+echo.
+echo === DRY RUN ===
+uv run tiktok fill --tracking "%tracking%"
+echo.
+set "confirm="
+set /p confirm="Confirm write? (y/N): "
+if /i "%confirm%"=="y" (
+    echo.
+    uv run tiktok fill --tracking "%tracking%" --confirm
+)
 echo.
 pause
 goto menu

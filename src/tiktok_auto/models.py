@@ -58,5 +58,8 @@ class AcceptResult:
     status: str
     accepted_at: datetime | None = None
     project_id: str | None = None
+    # TikTok One URL region slug like "us_ttp" / "jp_ttp" — parsed from the
+    # cooperation tab project link. Empty if scrape couldn't find it.
+    region: str = ""
     labels: dict[str, str] = field(default_factory=dict)
     error: str = ""

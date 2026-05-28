@@ -30,6 +30,7 @@ TikTok One 接单半自动化工具。**抓取 → AI 分类 → 你审 → 自�
 3. Process decisions        执行 Y 接受 + N 拒绝
 4. Show today's LLM cost    查今日 AI 花了多少
 5. Clean stuck browser      清理上次没关掉的浏览器
+6. Fill tracking sheet      把接到的单同步进你的跟踪表(M5)
 ```
 
 **典型流程**:
@@ -37,8 +38,10 @@ TikTok One 接单半自动化工具。**抓取 → AI 分类 → 你审 → 自�
 2. 菜单选 `2` → 自动生成 `data\reviews\xxx-review.xlsx`
 3. 打开那个 Excel,在 `accept` 列填 `Y`(接) 或 `N`(拒),空着 = 跳过
 4. 菜单选 `3` → 输入刚才那个 xlsx 文件名 → 先看 dry-run 列表 → 输入 `y` 确认 → 工具自动到 TikTok 上点接受/拒绝
+5. **(可选)菜单选 `6`** → 输入你自己的跟踪表完整路径 → 先看 dry-run(几行更新/几行新增) → 输入 `y` 确认 → 工具原地写进你的表(自动备份到 `data\tracking-backups\`)
 
-**接受的项目会自动追加到 `data\accepted\{月}-accepted.xlsx`**(完整 20 多个字段)。
+**接受的项目会自动追加到 `data\accepted\{月}-accepted.xlsx`**(完整 23 个字段)。
+**跟踪表填表规则**:工具只动 `runtime.yaml.tracking.column_map` 里列出的列;`操作人 / 分配达人 / 分配达人操作人` 等手填列绝对不碰。
 
 ### 升级到新版本
 

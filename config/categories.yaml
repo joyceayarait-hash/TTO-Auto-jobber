@@ -1,36 +1,27 @@
-# Order classification rules
-# The classifier walks rules top-to-bottom and assigns the first matching category.
-# Match fields: title, brand, description (any of the order's text fields).
-# Match types:
-#   any:  match if ANY of the keywords appear (substring, case-insensitive)
-#   all:  match if ALL of the keywords appear
-#   regex: a single regex pattern
+# Category fallback keywords (currently informational — LLM in
+# src/tiktok_auto/llm/classify.py is the authoritative classifier).
+# Kept in sync with config/prompts/classify.txt enum so any future
+# rule-based fallback agrees with LLM output values.
 #
-# Current categories (M0):
-#   - game      → game creators only
-#   - lifestyle → lifestyle creators only (default catch-all for non-game APP orders)
-#   - reject    → orders the tool should auto-reject (offline / physical product etc.)
+# Category enum (must match classify.txt):
+#   游戏 / 生活/工具 / 探店 / 带货 / 评测 / 其他
 
 rules:
-  - category: reject
+  - category: 探店
     match: any
     keywords:
       - 探店
-      - 实体
-      - 寄样
-      - 寄品
-      - 试用装
-      - 线下
-      - offline
+      - 实体店
+      - 线下打卡
       - in-store
-      - physical product
+      - offline visit
 
-  - category: game
+  - category: 游戏
     match: any
     keywords:
       - 游戏
-      - game
       - 手游
+      - game
       - mobile game
       - rpg
       - moba
@@ -38,9 +29,26 @@ rules:
       - 卡牌
       - 二次元
 
-  # Default fallback: anything else that is APP-related goes to lifestyle.
-  # When the order is not clearly APP-related you may want to add 'reject' rules above.
-  - category: lifestyle
+  - category: 评测
+    match: any
+    keywords:
+      - 评测
+      - 测评
+      - review
+      - unboxing
+      - 对比
+
+  - category: 带货
+    match: any
+    keywords:
+      - 带货
+      - 种草
+      - 商品推荐
+      - product showcase
+      - shopping
+      - 实体产品
+
+  - category: 生活/工具
     match: any
     keywords:
       - app
@@ -51,4 +59,8 @@ rules:
       - 学习
       - 健身
       - 效率
+      - 约会
+      - dating
       - lifestyle
+
+  # Anything that matches nothing above falls through to "其他".

@@ -228,6 +228,73 @@ def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
     )
 
 
+@cli.command("fill")
+@click.option(
+    "--tracking",
+    "tracking_xlsx",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    required=True,
+    help="Your existing tracking xlsx (will be modified in place; backup is auto).",
+)
+@click.option(
+    "--collection",
+    "collection_xlsx",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="M3 collection xlsx. Defaults to the latest data/accepted/*-accepted.xlsx.",
+)
+@click.option(
+    "--confirm",
+    is_flag=True,
+    help="Actually write. Without this flag the command is a dry-run.",
+)
+def fill_cmd(
+    tracking_xlsx: Path, collection_xlsx: Path | None, confirm: bool
+) -> None:
+    """[M5] Sync M3 collection xlsx into your tracking xlsx (in-place, with backup)."""
+    cfg = _load_cfg()
+    if collection_xlsx is None:
+        accepted_dir = paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+        )
+        candidates = sorted(accepted_dir.glob("*-accepted.xlsx"))
+        if not candidates:
+            raise click.ClickException(
+                f"No *-accepted.xlsx files in {accepted_dir}. "
+                "Run `tiktok process` first, or pass --collection explicitly."
+            )
+        collection_xlsx = candidates[-1]
+        console.print(f"[cyan]Using latest collection: {collection_xlsx}[/cyan]")
+
+    try:
+        report = io_excel.fill_tracking_sheet(
+            collection_xlsx,
+            tracking_xlsx,
+            cfg,
+            dry_run=not confirm,
+            on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+        )
+    except io_excel.FillError as e:
+        raise click.ClickException(str(e)) from e
+
+    label = "DRY-RUN" if not confirm else "FILL"
+    console.print(
+        f"\n[green]{label} report:[/green] "
+        f"updated={report.updated}, added={report.added}, "
+        f"skipped_no_id={report.skipped_no_id}"
+    )
+    if report.backup_path:
+        console.print(f"[cyan]Backup: {report.backup_path}[/cyan]")
+    if report.warnings:
+        console.print(f"[yellow]Warnings ({len(report.warnings)}):[/yellow]")
+        for w in report.warnings[:20]:
+            console.print(f"  - {w}")
+        if len(report.warnings) > 20:
+            console.print(f"  ... ({len(report.warnings) - 20} more)")
+    if not confirm:
+        console.print("\n[yellow]Dry-run only. Re-run with --confirm to write.[/yellow]")
+
+
 @cli.command("cost")
 def cost_cmd() -> None:
     """Show today's LLM token cost (groups by currency)."""

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
 
-from . import history
+from . import history, paths
 from .models import AcceptResult, Creator, ReviewedOrder
 
 REVIEW_COLUMNS = [
@@ -78,6 +82,7 @@ COLLECTION_COLUMNS = [
     "接受时间",
     "项目名",
     "项目ID",
+    "region",
     "品牌",
     "AI 类型",
     "国家",
@@ -154,6 +159,7 @@ def append_to_collection(results: list[AcceptResult], out_path: Path) -> Path:
     if out_path.exists():
         existing = pd.read_excel(out_path, engine="openpyxl")
         combined = pd.concat([existing, new_df], ignore_index=True)
+        combined = combined.reindex(columns=COLLECTION_COLUMNS)
     else:
         combined = new_df
     with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
@@ -172,6 +178,7 @@ def _accept_result_to_row(result: AcceptResult) -> dict:
                   if result.accepted_at else ""),
         "项目名": result.reviewed.project_name,
         "项目ID": result.project_id or "",
+        "region": result.region or "",
         "品牌": result.reviewed.brand,
         "AI 类型": str(raw.get("AI 类型") or ""),
         "国家": str(raw.get("国家") or labels.get("项目国家/地区") or ""),
@@ -197,7 +204,7 @@ def _accept_result_to_row(result: AcceptResult) -> dict:
 def _style_collection_sheet(ws, row_count: int) -> None:
     from openpyxl.styles import Alignment, Font, PatternFill
 
-    widths = [18, 22, 18, 14, 12, 10, 10, 8, 26, 12, 14, 50, 50,
+    widths = [18, 22, 18, 10, 14, 12, 10, 10, 8, 26, 12, 14, 50, 50,
               24, 30, 18, 10, 10, 50, 14, 12, 24]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
@@ -209,7 +216,7 @@ def _style_collection_sheet(ws, row_count: int) -> None:
         cell.alignment = Alignment(horizontal="center", vertical="center")
     wrap = Alignment(wrap_text=True, vertical="top")
     for row_idx in range(2, row_count + 2):
-        for col_letter in ("L", "M", "O", "S"):
+        for col_letter in ("M", "N", "P", "T"):
             ws[f"{col_letter}{row_idx}"].alignment = wrap
 
 
@@ -297,6 +304,267 @@ def _style_review_sheet(ws, row_count: int) -> None:
         for col_letter in ("K", "L", "D", "O"):
             ws[f"{col_letter}{row_idx}"].alignment = wrap_alignment
         ws[f"N{row_idx}"].fill = accept_fill
+
+
+# ---------- M5: fill_tracking_sheet ----------
+
+@dataclass
+class FillReport:
+    updated: int = 0
+    added: int = 0
+    skipped_no_id: int = 0
+    backup_path: Path | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+class FillError(Exception):
+    pass
+
+
+_DATE_ONLY_PREFIX = "@date_only:"
+_PROJECT_URL_MARKER = "@project_url"
+
+
+def fill_tracking_sheet(
+    collection_xlsx: Path,
+    tracking_xlsx: Path,
+    cfg: dict,
+    dry_run: bool = True,
+    on_progress: Callable[[str], None] | None = None,
+) -> FillReport:
+    """
+    M5: merge a single M3 collection xlsx into the user's tracking xlsx in-place,
+    preserving formulas, formatting, merged cells, and any columns NOT listed
+    in cfg['tracking']['column_map']. Always writes a timestamped backup
+    before saving (in non-dry-run mode).
+    """
+    log = on_progress or (lambda _m: None)
+
+    tcfg = cfg.get("tracking") or {}
+    primary_key = str(tcfg.get("primary_key") or "项目ID")
+    header_row = int(tcfg.get("header_row") or 1)
+    column_map: dict[str, str] = dict(tcfg.get("column_map") or {})
+    url_format = str(tcfg.get("url_format") or "")
+    default_region = str(tcfg.get("default_region") or "us_ttp")
+    backup_dir_str = str(tcfg.get("backup_dir") or "data/tracking-backups")
+
+    if not column_map:
+        raise FillError("runtime.yaml tracking.column_map is empty — nothing to fill.")
+
+    collection_df = pd.read_excel(collection_xlsx, engine="openpyxl", dtype=object)
+    if primary_key not in collection_df.columns:
+        raise FillError(
+            f"Collection xlsx {collection_xlsx.name} missing primary_key "
+            f"column '{primary_key}'. Found columns: {list(collection_df.columns)}"
+        )
+
+    from openpyxl import load_workbook
+    wb = load_workbook(tracking_xlsx)
+    ws = wb.active
+
+    header_to_col: dict[str, int] = {}
+    for cell in ws[header_row]:
+        if cell.value is None:
+            continue
+        name = str(cell.value).strip()
+        if name and name not in header_to_col:
+            header_to_col[name] = cell.column
+
+    missing: list[str] = []
+    if primary_key not in header_to_col:
+        missing.append(primary_key)
+    for tgt in column_map.keys():
+        if tgt not in header_to_col:
+            missing.append(tgt)
+    if missing:
+        raise FillError(
+            f"Tracking xlsx {tracking_xlsx.name} (header row {header_row}) is "
+            f"missing columns referenced by tracking.column_map: {missing}. "
+            "Update runtime.yaml or rename the columns in your tracking sheet."
+        )
+
+    pk_col = header_to_col[primary_key]
+    pk_index: dict[str, int] = {}
+    for r in range(header_row + 1, ws.max_row + 1):
+        v = ws.cell(row=r, column=pk_col).value
+        if v is None:
+            continue
+        key = _normalize_pk(v)
+        if key:
+            pk_index[key] = r
+
+    resolvers = _build_resolvers(column_map, url_format, default_region, primary_key)
+
+    report = FillReport()
+    next_append_row = ws.max_row + 1 if ws.max_row >= header_row else header_row + 1
+
+    for _, row in collection_df.iterrows():
+        pk_raw = row.get(primary_key)
+        if pk_raw is None or (isinstance(pk_raw, float) and pd.isna(pk_raw)):
+            report.skipped_no_id += 1
+            continue
+        if str(pk_raw).strip() == "":
+            report.skipped_no_id += 1
+            continue
+        pk = _normalize_pk(pk_raw)
+        if pk in pk_index:
+            target_row = pk_index[pk]
+            is_update = True
+        else:
+            target_row = next_append_row
+            next_append_row += 1
+            pk_index[pk] = target_row
+            is_update = False
+
+        for tgt_col_name, resolver in resolvers.items():
+            value, warning = resolver(row)
+            if warning:
+                report.warnings.append(f"pk={pk}: {warning}")
+            if is_update and (value is None or value == ""):
+                continue
+            cell = ws.cell(row=target_row, column=header_to_col[tgt_col_name])
+            if isinstance(value, date) and not isinstance(value, datetime):
+                cell.value = value
+                cell.number_format = "yyyy-mm-dd"
+            elif isinstance(value, datetime):
+                cell.value = value.date()
+                cell.number_format = "yyyy-mm-dd"
+            else:
+                cell.value = value
+
+        if is_update:
+            report.updated += 1
+            log(f"UPDATE row {target_row} pk={pk}")
+        else:
+            report.added += 1
+            log(f"ADD    row {target_row} pk={pk}")
+
+    if dry_run:
+        log(
+            f"DRY-RUN: would update {report.updated}, add {report.added}, "
+            f"skip {report.skipped_no_id}"
+        )
+        return report
+
+    backup_dir = paths.resolve_from_root(backup_dir_str)
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup_path = backup_dir / f"{tracking_xlsx.stem}.{stamp}.bak.xlsx"
+    try:
+        shutil.copy2(tracking_xlsx, backup_path)
+    except OSError as e:
+        raise FillError(f"Backup failed ({e}); aborting fill to preserve original.") from e
+    report.backup_path = backup_path
+    log(f"Backup → {backup_path}")
+
+    try:
+        wb.save(tracking_xlsx)
+    except PermissionError as e:
+        raise FillError(
+            f"Cannot write {tracking_xlsx.name}: looks like it's open in Excel. "
+            f"Close the file and retry. Backup preserved at {backup_path}."
+        ) from e
+
+    log(
+        f"Saved: updated {report.updated}, added {report.added}, "
+        f"skipped {report.skipped_no_id}"
+    )
+    return report
+
+
+def _normalize_pk(v: object) -> str:
+    """Normalize primary key values; coerce 7e18-style floats back to int strings."""
+    if isinstance(v, float) and not pd.isna(v) and v.is_integer():
+        return str(int(v))
+    return str(v).strip()
+
+
+def _build_resolvers(
+    column_map: dict[str, str],
+    url_format: str,
+    default_region: str,
+    primary_key: str,
+) -> dict[str, Callable[[pd.Series], tuple[object, str]]]:
+    out: dict[str, Callable[[pd.Series], tuple[object, str]]] = {}
+    for tgt_col, spec in column_map.items():
+        spec_str = str(spec).strip()
+        if spec_str.startswith(_DATE_ONLY_PREFIX):
+            out[tgt_col] = _make_date_resolver(spec_str[len(_DATE_ONLY_PREFIX):])
+        elif spec_str == _PROJECT_URL_MARKER:
+            out[tgt_col] = _make_url_resolver(primary_key, url_format, default_region)
+        elif spec_str.startswith("@"):
+            raise FillError(
+                f"Unknown column_map marker {spec_str!r} for tracking column {tgt_col!r}."
+            )
+        else:
+            out[tgt_col] = _make_direct_resolver(spec_str)
+    return out
+
+
+def _make_direct_resolver(src_col: str):
+    def resolve(row: pd.Series) -> tuple[object, str]:
+        if src_col not in row.index:
+            return "", f"missing source column '{src_col}' in collection xlsx"
+        v = row.get(src_col)
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return "", ""
+        if isinstance(v, float) and v.is_integer():
+            return str(int(v)), ""
+        return str(v).strip(), ""
+    return resolve
+
+
+def _make_date_resolver(src_col: str):
+    def resolve(row: pd.Series) -> tuple[object, str]:
+        if src_col not in row.index:
+            return "", f"missing source column '{src_col}' for date conversion"
+        v = row.get(src_col)
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return "", ""
+        if isinstance(v, datetime):
+            return v.date(), ""
+        if isinstance(v, date):
+            return v, ""
+        s = str(v).strip()
+        if not s:
+            return "", ""
+        try:
+            return datetime.fromisoformat(s).date(), ""
+        except ValueError:
+            pass
+        try:
+            return datetime.strptime(s[:10], "%Y-%m-%d").date(), ""
+        except ValueError:
+            return s, f"could not parse {s!r} as a date for column {src_col!r}"
+    return resolve
+
+
+def _make_url_resolver(primary_key: str, url_format: str, default_region: str):
+    if not url_format:
+        def disabled(_row: pd.Series) -> tuple[object, str]:
+            return "", "tracking.url_format empty in runtime.yaml; URL not built"
+        return disabled
+
+    def resolve(row: pd.Series) -> tuple[object, str]:
+        pid_raw = row.get(primary_key)
+        if pid_raw is None or (isinstance(pid_raw, float) and pd.isna(pid_raw)):
+            return "", "no project_id; URL not built"
+        pid = _normalize_pk(pid_raw)
+        if not pid:
+            return "", "no project_id; URL not built"
+        region_raw = row.get("region") if "region" in row.index else None
+        warning = ""
+        if (
+            region_raw is None
+            or (isinstance(region_raw, float) and pd.isna(region_raw))
+            or not str(region_raw).strip()
+        ):
+            region = default_region
+            warning = f"region missing in collection row, used default {default_region!r}"
+        else:
+            region = str(region_raw).strip()
+        return url_format.format(project_id=pid, region=region), warning
+    return resolve
 
 
 def creators_template_dataframe() -> pd.DataFrame:

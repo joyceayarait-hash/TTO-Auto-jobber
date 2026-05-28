@@ -14,7 +14,7 @@ def _make_order(**overrides) -> dict:
         "brand": "TestBrand",
         "required_creators": "5",
         "time_remaining": "12h",
-        "ai_category": "game",
+        "ai_category": "游戏",
         "ai_reason": "mobile RPG",
         "ai_confidence": 0.9,
         "description_zh": "中文译文",
@@ -51,7 +51,7 @@ def test_write_review_sheet_populates_fields(tmp_path):
     row = df.iloc[0]
     assert row["项目名"] == "P1"
     assert row["品牌"] == "B1"
-    assert row["AI 类型"] == "game"
+    assert row["AI 类型"] == "游戏"
     assert row["AI 理由"] == "mobile RPG"
     assert row["AI 置信度"] == 0.9
     assert row["国家"] == "美国"
