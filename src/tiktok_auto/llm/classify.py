@@ -29,7 +29,8 @@ def classify(
     cost_log: Path | None = None,
     max_tokens: int = 256,
 ) -> Classification:
-    user = template.format(
+    user = _render_template(
+        template,
         project_name=project_name or "",
         brand=brand or "",
         description=description or "",
@@ -56,6 +57,18 @@ def parse_response(text: str) -> Classification:
         reason=str(data.get("reason", "")),
         confidence=float(data.get("confidence", 0.0)),
     )
+
+
+def _render_template(template: str, **fields: str) -> str:
+    """
+    Replace {fieldname} placeholders in template with values, without using
+    str.format() so that other braces in the template (like JSON examples) or
+    in user-supplied text are preserved literally.
+    """
+    out = template
+    for k, v in fields.items():
+        out = out.replace("{" + k + "}", str(v))
+    return out
 
 
 def _strip_markdown_fence(text: str) -> str:
