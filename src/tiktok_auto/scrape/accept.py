@@ -69,6 +69,31 @@ def match_cooperation_rows(
     return pairings
 
 
+def _click_tab(page, tab_text: str, on_progress: ProgressCb) -> bool:
+    """Click a tab by its label text; returns True if the tab is active afterwards."""
+    tab = page.locator(".byted-tab-bar-item").filter(has_text=tab_text).first
+    if tab.count() == 0:
+        on_progress(f"WARN: tab '{tab_text}' not found in .byted-tab-bar.")
+        return False
+    cls_before = tab.get_attribute("class") or ""
+    if "byted-tab-bar-item-active" in cls_before:
+        on_progress(f"Already on '{tab_text}' tab.")
+        return True
+    try:
+        tab.click(timeout=5000)
+    except Exception as exc:
+        on_progress(f"WARN: click on '{tab_text}' tab failed: {exc}")
+        return False
+    page.wait_for_timeout(800)
+    cls_after = tab.get_attribute("class") or ""
+    ok = "byted-tab-bar-item-active" in cls_after
+    on_progress(
+        f"Switched to '{tab_text}' tab." if ok
+        else f"WARN: '{tab_text}' tab did not become active after click."
+    )
+    return ok
+
+
 def auto_accept(
     reviewed: list[ReviewedOrder],
     cfg: dict,
