@@ -36,6 +36,10 @@ def _enrich_translations(orders: list[dict], cfg: dict, on_progress: ProgressCb)
     )
     target = (cfg.get("translate") or {}).get("target_lang", "zh-CN")
     source = (cfg.get("translate") or {}).get("source_lang", "auto")
+    llm_fallback_on = bool((cfg.get("translate") or {}).get("llm_fallback", True))
+
+    primary = t._default_translator(source, target)
+    llm_translator = _maybe_build_llm_translator(cfg, target) if llm_fallback_on else None
 
     total = len(orders)
     for i, order in enumerate(orders, 1):
@@ -43,14 +47,26 @@ def _enrich_translations(orders: list[dict], cfg: dict, on_progress: ProgressCb)
         if not desc:
             order["description_zh"] = ""
             continue
-        try:
-            order["description_zh"] = t.translate(
-                desc, cache_path, target_lang=target, source_lang=source
-            )
-            on_progress(f"[translate {i}/{total}] ok")
-        except Exception as exc:
-            order["description_zh"] = ""
-            on_progress(f"[translate {i}/{total}] FAIL {exc}")
+        translation, status = t.chained_translate(
+            desc, cache_path,
+            translators=[primary, llm_translator],
+            target_lang=target,
+            source_lang=source,
+        )
+        order["description_zh"] = translation
+        on_progress(f"[translate {i}/{total}] {status}")
+
+
+def _maybe_build_llm_translator(cfg: dict, target: str):
+    """Build an LLMTranslator using a (potentially cheaper) override model. None if no LLM."""
+    try:
+        provider = make_provider_from_cfg(cfg, model_override_key="translate_model")
+    except ConfigError:
+        return None
+    cost_log = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("llm_cost_log") or "data/llm-cost.jsonl"
+    )
+    return t.LLMTranslator(provider, target_lang=target, cost_log=cost_log)
 
 
 def _enrich_classifications(orders: list[dict], cfg: dict, on_progress: ProgressCb) -> None:

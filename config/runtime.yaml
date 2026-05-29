@@ -34,8 +34,11 @@ accept:
 translate:
   # 翻译目标语言(审核表 description_zh 用)
   target_lang: zh-CN
-  # 源语言 auto = 自动检测
+  # 源语言 auto = LLM/Google 自动检测(EN/FR/DE/JA 都能识别)
   source_lang: auto
+  # Google 翻译被网络挡时(国内 GFW 屏蔽 translate.google.com 很常见),
+  # 自动 fallback 到 LLM 翻译;再不行 fallback 到原文。
+  llm_fallback: true
 
 llm:
   # 主用 provider: claude | deepseek
@@ -45,7 +48,10 @@ llm:
     api_key_env: ANTHROPIC_API_KEY  # 真值在 secrets.yaml 或环境变量
     max_tokens: 256
   deepseek:
+    # 分类用 pro(贵但准)
     model: deepseek-v4-pro
+    # 翻译走 flash(便宜 1/4,翻译这种简单任务足够)
+    translate_model: deepseek-v4-flash
     api_key_env: DEEPSEEK_API_KEY
     base_url: https://api.deepseek.com
     max_tokens: 256
