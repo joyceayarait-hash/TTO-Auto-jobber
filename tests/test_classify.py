@@ -100,3 +100,75 @@ def test_classify_no_cost_log_does_not_record():
     template = "Project: {project_name} / {brand} / {description} / {tiktok_category}"
     result = classify(provider, template, "p", "b", "d", "t", cost_log=None)
     assert result.category == "其他"
+
+
+class SequenceProvider:
+    """Returns each reply in `replies` on successive complete() calls."""
+    name = "seq"
+
+    def __init__(self, replies: list[str], input_tokens: int = 10, output_tokens: int = 5):
+        self.replies = replies
+        self.calls = 0
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+
+    def complete(self, system: str, user: str, max_tokens: int = 256) -> LLMResponse:
+        idx = min(self.calls, len(self.replies) - 1)
+        self.calls += 1
+        return LLMResponse(
+            text=self.replies[idx],
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+            model="seq",
+            provider=self.name,
+        )
+
+
+def test_classify_retries_once_on_empty_response():
+    """DeepSeek sometimes returns '' on a transient — retry should recover."""
+    provider = SequenceProvider([
+        "",  # first attempt: empty
+        '{"category": "游戏", "reason": "ok", "confidence": 0.8}',  # second: good
+    ])
+    template = "P:{project_name} B:{brand} D:{description} T:{tiktok_category}"
+    result = classify(provider, template, "X", "Y", "Z", "W")
+    assert result.category == "游戏"
+    assert provider.calls == 2
+
+
+def test_classify_retries_once_on_truncated_json():
+    """Truncated mid-stream JSON (max_tokens cap) — retry recovers."""
+    provider = SequenceProvider([
+        '{"category": "带货", "reason": "演示',  # broken mid-string
+        '{"category": "带货", "reason": "ok", "confidence": 0.9}',
+    ])
+    template = "P:{project_name}/{brand}/{description}/{tiktok_category}"
+    result = classify(provider, template, "X", "Y", "Z", "W")
+    assert result.category == "带货"
+    assert provider.calls == 2
+
+
+def test_classify_raises_after_max_attempts_all_empty():
+    provider = SequenceProvider(["", "", ""])
+    template = "P:{project_name}/{brand}/{description}/{tiktok_category}"
+    with pytest.raises(ValueError, match="empty text"):
+        classify(provider, template, "X", "Y", "Z", "W", max_attempts=2)
+    assert provider.calls == 2  # exactly 2, not more
+
+
+def test_classify_raises_after_max_attempts_all_invalid_json():
+    provider = SequenceProvider(["not json", "still not json"])
+    template = "P:{project_name}/{brand}/{description}/{tiktok_category}"
+    with pytest.raises(ValueError, match="did not return valid JSON"):
+        classify(provider, template, "X", "Y", "Z", "W", max_attempts=2)
+    assert provider.calls == 2
+
+
+def test_classify_first_attempt_success_does_not_retry():
+    provider = SequenceProvider([
+        '{"category": "游戏", "reason": "fine", "confidence": 0.99}',
+        "should never be returned",
+    ])
+    template = "P:{project_name}/{brand}/{description}/{tiktok_category}"
+    classify(provider, template, "X", "Y", "Z", "W")
+    assert provider.calls == 1

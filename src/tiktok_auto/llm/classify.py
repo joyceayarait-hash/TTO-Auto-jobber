@@ -28,7 +28,13 @@ def classify(
     tiktok_category: str,
     cost_log: Path | None = None,
     max_tokens: int = 256,
+    max_attempts: int = 2,
 ) -> Classification:
+    """
+    Classify a project. Retries up to `max_attempts` times when the LLM
+    returns empty text or invalid JSON (e.g. DeepSeek sometimes returns
+    '' on transient errors, or truncates mid-JSON when max_tokens is tight).
+    """
     user = _render_template(
         template,
         project_name=project_name or "",
@@ -36,14 +42,29 @@ def classify(
         description=description or "",
         tiktok_category=tiktok_category or "",
     )
-    response = provider.complete(
-        system="You output strict JSON only. No prose, no markdown.",
-        user=user,
-        max_tokens=max_tokens,
+    last_raw = ""
+    last_err: Exception | None = None
+    for _ in range(max(1, max_attempts)):
+        response = provider.complete(
+            system="You output strict JSON only. No prose, no markdown.",
+            user=user,
+            max_tokens=max_tokens,
+        )
+        if cost_log is not None:
+            record(cost_log, response, purpose="classify")
+        last_raw = response.text or ""
+        if last_raw.strip():
+            try:
+                return parse_response(last_raw)
+            except ValueError as e:
+                last_err = e
+                continue
+    if last_err is not None:
+        raise last_err
+    raise ValueError(
+        f"LLM returned empty text on all {max_attempts} attempts. "
+        f"Last raw: {last_raw!r}"
     )
-    if cost_log is not None:
-        record(cost_log, response, purpose="classify")
-    return parse_response(response.text)
 
 
 def parse_response(text: str) -> Classification:

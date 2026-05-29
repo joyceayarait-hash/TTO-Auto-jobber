@@ -72,8 +72,36 @@ def _save_debug_snapshot(page, label: str) -> Path:
     return out
 
 
+_DESCRIPTION_LOADED_JS = """
+() => {
+    const labels = document.querySelectorAll('div.text-gray-11.font-semibold');
+    for (const lbl of labels) {
+        const txt = (lbl.textContent || '').trim();
+        if (txt === '项目描述' || txt === '项目名称') {
+            const sib = lbl.nextElementSibling;
+            if (sib && sib.classList.contains('text-gray-9')
+                    && sib.classList.contains('mt-4')) {
+                const val = (sib.textContent || '').trim();
+                if (val && val !== '--') return true;
+            }
+        }
+    }
+    return false;
+}
+"""
+
+
 def _wait_for_drawer_ready(page) -> None:
-    """Best-effort: wait for the byted drawer to open and content to finish loading."""
+    """
+    Wait for the byted drawer to open AND for its async content to actually
+    render. The old "wait for loading-block hidden" approach was unreliable
+    because some region tabs don't show a loading block — we'd capture while
+    cells still read '--' placeholder, losing every label.
+
+    Now: wait for the 项目描述 (or 项目名称) cell to hold non-placeholder text.
+    Falls back to a 1.5s static wait if the smart wait times out (some
+    projects legitimately have placeholder descriptions).
+    """
     try:
         page.locator(".byted-drawer-dialog-show").first.wait_for(
             state="visible", timeout=5000
@@ -86,7 +114,11 @@ def _wait_for_drawer_ready(page) -> None:
         )
     except Exception:
         pass
-    page.wait_for_timeout(300)
+    try:
+        page.wait_for_function(_DESCRIPTION_LOADED_JS, timeout=4000)
+    except Exception:
+        # Legitimately-empty project, or DOM changed; just bear longer wait.
+        page.wait_for_timeout(1500)
 
 
 def _close_drawer(page) -> None:
