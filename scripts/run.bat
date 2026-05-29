@@ -16,10 +16,11 @@ echo   4. Show today's LLM cost    (查今日 AI 花费)
 echo   5. Clean stuck browser      (清理残留进程)
 echo   6. Fill tracking sheet      (同步进你的跟踪表)
 echo   7. Invite creators          (今日接的项目自动邀请达人)
+echo   8. Recover cooperation      (process 后 unmatched 多?用这个补抓项目ID)
 echo   0. Exit
 echo ============================================
 set "choice="
-set /p choice="Select [0-7]: "
+set /p choice="Select [0-8]: "
 
 if "%choice%"=="1" goto scrape
 if "%choice%"=="2" goto review
@@ -28,6 +29,7 @@ if "%choice%"=="4" goto cost
 if "%choice%"=="5" goto clean
 if "%choice%"=="6" goto fill
 if "%choice%"=="7" goto invite
+if "%choice%"=="8" goto recover
 if "%choice%"=="0" exit /b 0
 goto menu
 
@@ -63,6 +65,8 @@ echo.
 set "xlsx="
 set /p xlsx="Enter review xlsx filename (e.g. 2026-05-28-114737-review.xlsx): "
 if "%xlsx%"=="" goto menu
+REM Auto-append .xlsx if user forgot it.
+if /i not "%xlsx:~-5%"==".xlsx" set "xlsx=%xlsx%.xlsx"
 echo.
 echo === DRY RUN ===
 uv run tiktok process "data\reviews\%xlsx%"
@@ -114,6 +118,22 @@ if /i "%confirm%"=="y" (
     echo.
     uv run tiktok invite --confirm
 )
+echo.
+pause
+goto menu
+
+:recover
+echo.
+echo Review files in data\reviews\:
+dir /b data\reviews\*.xlsx 2>nul
+echo.
+set "xlsx="
+set /p xlsx="Enter review xlsx filename: "
+if "%xlsx%"=="" goto menu
+if /i not "%xlsx:~-5%"==".xlsx" set "xlsx=%xlsx%.xlsx"
+echo.
+echo === Recover-cooperation: re-pairs accept=Y rows in 合作 tab, no re-accept ===
+uv run tiktok recover-cooperation "data\reviews\%xlsx%"
 echo.
 pause
 goto menu

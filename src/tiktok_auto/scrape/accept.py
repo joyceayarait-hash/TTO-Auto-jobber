@@ -6,10 +6,12 @@ from collections.abc import Callable
 from datetime import datetime
 
 from .. import paths
+from ..config import ConfigError
 from ..config import require_str as _require_str
+from ..llm import make_provider_from_cfg
 from ..models import AcceptResult, ReviewedOrder
+from . import cooperation
 from .browser import headed_chromium
-from .extract import extract_from_html
 from .regions import slug_index
 
 ProgressCb = Callable[[str], None]
@@ -99,6 +101,7 @@ def process_decisions(
     on_progress: ProgressCb = _noop,
     on_login_ready: LoginWaitCb = _noop,
     on_manual_step: ManualStepCb = _noop,
+    labels_by_name: dict[str, dict] | None = None,
 ) -> list[AcceptResult]:
     """
     Multi-region browser flow:
@@ -154,6 +157,7 @@ def process_decisions(
 
             region_results = _process_one_region(
                 page, actionable, cfg, on_progress, on_manual_step,
+                labels_by_name=labels_by_name,
             )
             all_results.extend(region_results)
 
@@ -166,6 +170,7 @@ def _process_one_region(
     cfg: dict,
     on_progress: ProgressCb,
     on_manual_step: ManualStepCb,
+    labels_by_name: dict[str, dict] | None = None,
 ) -> list[AcceptResult]:
     """Single-region: accept/reject loop + cooperation capture for matched."""
     accept_cfg = cfg.get("accept") or {}
@@ -193,6 +198,37 @@ def _process_one_region(
         on_progress("  No accepts succeeded in this region. Skipping cooperation capture.")
         return results
 
+    capture_cooperation(
+        page, accepted, cfg, on_progress, on_manual_step,
+        labels_by_name=labels_by_name,
+    )
+    return results
+
+
+def capture_cooperation(
+    page,
+    accepted: list[AcceptResult],
+    cfg: dict,
+    on_progress: ProgressCb,
+    on_manual_step: ManualStepCb,
+    labels_by_name: dict[str, dict] | None = None,
+) -> None:
+    """
+    For a list of just-accepted (or recovery-mode 'should-be-accepted')
+    AcceptResults, paginate the cooperation tab and AI-pair them to coop rows
+    to recover project_id + region. Mutates each AcceptResult in place.
+
+    Drawer re-capture is intentionally NOT done — M1 scrape already extracted
+    the full label set. Pass them via `labels_by_name = {project_name: _labels}`
+    to fill AcceptResult.labels. Without that mapping, label-derived collection
+    fields will be empty (project_id + region still populated, so M5 still works
+    against the project_id key).
+
+    Reusable from process_decisions AND from the recover-cooperation CLI.
+    """
+    if not accepted:
+        return
+
     if not _click_tab(page, "合作", on_progress):
         on_manual_step(
             "Click the '合作' tab in the browser, then press Enter to continue."
@@ -201,40 +237,84 @@ def _process_one_region(
     _sort_cooperation_by_update_desc(page, on_progress)
     page.wait_for_timeout(1500)
 
-    coop_rows = _read_cooperation_rows(page, limit=len(accepted) * 2)
-    on_progress(f"  Captured {len(coop_rows)} cooperation rows for matching.")
+    on_progress(f"  Scanning cooperation tab (all pages) for {len(accepted)} accepts…")
+    all_coop = cooperation.scrape_all_rows(page, on_progress)
+    on_progress(f"  Captured {len(all_coop)} unique cooperation rows total.")
 
+    candidates = cooperation.filter_fresh_accept_candidates(all_coop)
+    if not candidates:
+        on_progress(
+            "  WARN: heuristic filter narrowed to 0 candidates; falling back to all rows."
+        )
+        candidates = all_coop
+    else:
+        on_progress(f"  {len(candidates)} candidate rows after heuristic filter.")
+
+    # Layer 1: exact name match
     accepted_names = [r.reviewed.project_name for r in accepted]
-    pairings = match_cooperation_rows(accepted_names, coop_rows)
+    exact_pairings = cooperation.match_exact(accepted_names, candidates)
+    matched_count = sum(1 for v in exact_pairings.values() if v is not None)
+    on_progress(f"  Exact-name match: {matched_count}/{len(accepted)}.")
 
-    for accept_idx, coop_idx in pairings:
-        result = accepted[accept_idx]
-        if coop_idx is None:
+    # Layer 2: AI for the leftovers
+    leftover_indices = [ai for ai, ci in exact_pairings.items() if ci is None]
+    used_coop = {ci for ci in exact_pairings.values() if ci is not None}
+    remaining_candidates_indices = [i for i in range(len(candidates)) if i not in used_coop]
+    remaining_candidates = [candidates[i] for i in remaining_candidates_indices]
+
+    final_pairings: dict[int, int | None] = dict(exact_pairings)
+    if leftover_indices and remaining_candidates:
+        try:
+            provider = make_provider_from_cfg(cfg)
+            cost_log = paths.resolve_from_root(
+                (cfg.get("paths") or {}).get("llm_cost_log") or "data/llm-cost.jsonl"
+            )
+            ai_input = []
+            for ai in leftover_indices:
+                ro = accepted[ai].reviewed
+                ai_input.append({
+                    "name": ro.project_name,
+                    "brand": ro.brand,
+                    "ai_category": str(ro.raw.get("AI 类型") or ""),
+                    "region": str(ro.raw.get("region") or ""),
+                })
+            ai_pairings = cooperation.match_with_ai(
+                ai_input, remaining_candidates, provider, on_progress, cost_log,
+            )
+            for ai_pos, cand_pos in ai_pairings.items():
+                accepted_idx = leftover_indices[ai_pos]
+                if cand_pos is None:
+                    final_pairings[accepted_idx] = None
+                else:
+                    final_pairings[accepted_idx] = remaining_candidates_indices[cand_pos]
+            ai_matched = sum(1 for v in ai_pairings.values() if v is not None)
+            on_progress(f"  AI-pair match: +{ai_matched}/{len(leftover_indices)}.")
+        except ConfigError as e:
+            on_progress(f"  AI pairing skipped (no LLM): {e}")
+
+    # Apply pairings + fill labels from scrape JSON if provided
+    labels_by_name = labels_by_name or {}
+    for ai, ci in final_pairings.items():
+        result = accepted[ai]
+        if ci is None:
             result.status = "unmatched"
             result.error = (
-                "Could not locate this project in cooperation tab top rows. "
-                "Check manually."
+                "Cooperation match failed after exact + AI pairing. "
+                "Check the cooperation tab manually for the project ID."
             )
             continue
-        coop = coop_rows[coop_idx]
+        coop = candidates[ci]
         result.project_id = coop.get("project_id", "")
         result.region = coop.get("region", "")
-        try:
-            drawer_html = _open_drawer_and_capture(page, coop_idx)
-            result.labels = extract_from_html(drawer_html)
-            result.status = "matched"
-            on_progress(
-                f"  Matched '{result.reviewed.project_name}' -> "
-                f"ID {result.project_id} (labels: {len(result.labels)})"
-            )
-        except Exception as exc:
-            result.status = "matched_no_detail"
-            result.error = str(exc)
-            on_progress(
-                f"  Matched '{result.reviewed.project_name}' but drawer open failed: {exc}"
-            )
-
-    return results
+        # Recover labels from M1 scrape JSON when available
+        name_key = result.reviewed.project_name.strip()
+        fallback_labels = labels_by_name.get(name_key) or {}
+        result.labels = fallback_labels
+        result.status = "matched" if fallback_labels else "matched_no_detail"
+        on_progress(
+            f"  Matched '{result.reviewed.project_name}' -> "
+            f"ID {result.project_id} (labels: {len(result.labels)})"
+        )
 
 
 def _group_reviewed_by_region(

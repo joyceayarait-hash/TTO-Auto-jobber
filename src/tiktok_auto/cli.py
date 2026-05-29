@@ -15,10 +15,13 @@ from .scrape import (
     AcceptError,
     InviteError,
     ScrapeError,
+    capture_cooperation,
     process_decisions,
     process_invites,
     scrape_pending,
 )
+from .scrape.browser import headed_chromium
+from .scrape.regions import slug_index
 
 console = Console()
 
@@ -184,6 +187,17 @@ def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
     except (EOFError, KeyboardInterrupt) as exc:
         raise click.Abort() from exc
 
+    # Best-effort: load labels from the latest scrape JSON so collection xlsx
+    # gets contact info / preference / video guide / etc filled in. Pure
+    # supplement — process still works without it.
+    orders_json = _pick_latest_orders_json(cfg)
+    labels_by_name = _load_labels_from_scrape_json(orders_json) if orders_json else {}
+    if labels_by_name:
+        console.print(
+            f"[cyan]Loaded labels for {len(labels_by_name)} projects "
+            f"from {orders_json.name}.[/cyan]"
+        )
+
     try:
         results = process_decisions(
             reviewed,
@@ -191,6 +205,7 @@ def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
             on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
             on_login_ready=_wait_for_login_via_stdin,
             on_manual_step=_wait_for_manual_step,
+            labels_by_name=labels_by_name,
         )
     except (ConfigError, AcceptError) as e:
         raise click.ClickException(str(e)) from e
@@ -300,6 +315,163 @@ def fill_cmd(
             console.print(f"  ... ({len(report.warnings) - 20} more)")
     if not confirm:
         console.print("\n[yellow]Dry-run only. Re-run with --confirm to write.[/yellow]")
+
+
+def _load_labels_from_scrape_json(orders_json: Path | None) -> dict[str, dict]:
+    """Build {project_name: _labels} from a scrape JSON. Empty dict if path missing."""
+    if orders_json is None or not orders_json.exists():
+        return {}
+    data = json.loads(orders_json.read_text(encoding="utf-8"))
+    out: dict[str, dict] = {}
+    for order in data:
+        name = str(order.get("project_name") or "").strip()
+        labels = order.get("_labels") or {}
+        if name and labels:
+            out[name] = labels
+    return out
+
+
+def _pick_latest_orders_json(cfg: dict) -> Path | None:
+    orders_dir = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("orders_dir") or "data/orders"
+    )
+    candidates = sorted(orders_dir.glob("*-pending.json"))
+    return candidates[-1] if candidates else None
+
+
+@cli.command("recover-cooperation")
+@click.argument(
+    "reviewed_xlsx",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--orders-json",
+    "orders_json",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Scrape JSON to recover labels from. Defaults to the latest *-pending.json.",
+)
+def recover_cooperation_cmd(reviewed_xlsx: Path, orders_json: Path | None) -> None:
+    """
+    Recover: re-pair accept=Y rows to cooperation tab entries without clicking
+    accept again. Use this when `process --confirm` succeeded at accepting but
+    failed to match (status=unmatched) in the cooperation tab.
+    """
+    cfg = _load_cfg()
+
+    reviewed = io_excel.read_review_sheet(reviewed_xlsx)
+    accept_rows = [r for r in reviewed if r.decision == "accept"]
+    if not accept_rows:
+        raise click.ClickException("No accept=Y rows in the review xlsx; nothing to recover.")
+
+    if orders_json is None:
+        orders_json = _pick_latest_orders_json(cfg)
+        if orders_json:
+            console.print(f"[cyan]Using latest scrape JSON: {orders_json}[/cyan]")
+        else:
+            console.print(
+                "[yellow]No scrape JSON found in data/orders/. "
+                "Cooperation will get project_id + region only; labels will be empty.[/yellow]"
+            )
+    labels_by_name = _load_labels_from_scrape_json(orders_json)
+
+    from .scrape.accept import _group_reviewed_by_region
+
+    slug_map = slug_index(cfg)
+    if not slug_map:
+        raise click.ClickException(
+            "runtime.yaml scrape.regions / start_url is empty — cannot navigate."
+        )
+    grouped = _group_reviewed_by_region(accept_rows, slug_map)
+    nonempty = [(d, u, s, rs) for d, u, s, rs in grouped if rs]
+    if not nonempty:
+        raise click.ClickException("Nothing actionable across configured regions.")
+
+    user_data_dir = paths.resolve_from_root(cfg["scrape"]["user_data_dir"])
+    timeout_ms = int((cfg.get("scrape") or {}).get("page_timeout_sec", 30)) * 1000
+    first_url = nonempty[0][1]
+
+    console.print(
+        f"[cyan]Recovering {sum(len(r) for *_, r in nonempty)} accept=Y rows "
+        f"across {len(nonempty)} region(s).[/cyan]"
+    )
+
+    from .models import AcceptResult
+
+    all_results: list[AcceptResult] = []
+    with headed_chromium(user_data_dir, first_url, timeout_ms) as (_ctx, page):
+        console.print(f"[cyan]Browser opened at {first_url}.[/cyan]")
+        _wait_for_login_via_stdin()
+
+        for region_idx, (display, url, slug, region_rows) in enumerate(nonempty, 1):
+            console.print(
+                f"\n[cyan]=== region {region_idx}/{len(nonempty)}: "
+                f"{display} ({slug}) — {len(region_rows)} rows ===[/cyan]"
+            )
+            if region_idx > 1:
+                page.goto(url)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=15000)
+                except Exception:
+                    page.wait_for_timeout(1500)
+
+            # Synthesize AcceptResult objects so capture_cooperation can mutate them
+            region_results = [
+                AcceptResult(
+                    reviewed=ro,
+                    status="accepted",   # treat as already-accepted
+                    accepted_at=datetime.now(),
+                )
+                for ro in region_rows
+            ]
+            try:
+                capture_cooperation(
+                    page, region_results, cfg,
+                    on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+                    on_manual_step=_wait_for_manual_step,
+                    labels_by_name=labels_by_name,
+                )
+            except (ConfigError, AcceptError) as e:
+                raise click.ClickException(str(e)) from e
+            all_results.extend(region_results)
+
+    # Write to collection xlsx + history (same as process_decisions tail)
+    matched = [r for r in all_results if r.status in ("matched", "matched_no_detail")]
+    accepted_dir = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+    )
+    month_xlsx = accepted_dir / f"{datetime.now().strftime('%Y-%m')}-accepted.xlsx"
+    if matched:
+        io_excel.append_to_collection(matched, month_xlsx)
+
+    history_db = paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+    )
+    history.init_db(history_db)
+    for r in matched:
+        if r.accepted_at is None:
+            continue
+        history.record_assignment(
+            history_db,
+            Assignment(
+                project_name=r.reviewed.project_name,
+                accepted_at=r.accepted_at,
+                status=r.status,
+                project_id=r.project_id,
+            ),
+        )
+
+    counts: dict[str, int] = {}
+    for r in all_results:
+        counts[r.status] = counts.get(r.status, 0) + 1
+    console.print(
+        "\n[green]Recovery summary:[/green] "
+        + ", ".join(f"{k}={v}" for k, v in counts.items())
+    )
+    if matched:
+        console.print(f"[green]Collection updated: {month_xlsx}[/green]")
+    else:
+        console.print("[yellow]Nothing matched; no collection update.[/yellow]")
 
 
 @cli.command("invite")
