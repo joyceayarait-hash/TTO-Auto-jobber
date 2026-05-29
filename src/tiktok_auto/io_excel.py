@@ -31,6 +31,7 @@ REVIEW_COLUMNS = [
     "7日同名次数",
     "accept",
     "notes",
+    "region",   # M3 区域 slug (us_ttp / eu_ttp / row);process 用它找回应该去哪个区操作
 ]
 
 INVITE_REPORT_COLUMNS = [
@@ -236,6 +237,7 @@ def _order_to_review_row(order: dict, history_db: Path | None) -> dict:
         "7日同名次数": same_count,
         "accept": "",
         "notes": "",
+        "region": str(order.get("_region_slug") or ""),
     }
 
 
@@ -259,7 +261,7 @@ def _style_review_sheet(ws, row_count: int) -> None:
     widths = {
         "A": 22, "B": 14, "C": 14, "D": 36, "E": 10, "F": 24,
         "G": 12, "H": 10, "I": 8, "J": 10, "K": 50, "L": 50,
-        "M": 12, "N": 10, "O": 24,
+        "M": 12, "N": 10, "O": 24, "P": 10,
     }
     for col, width in widths.items():
         ws.column_dimensions[col].width = width

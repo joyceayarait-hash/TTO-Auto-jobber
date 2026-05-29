@@ -31,13 +31,18 @@ class InvitePlan:
     """One project's invite plan: who to invite, who fell back, who was skipped."""
     project_id: str
     project_name: str
-    region_country: str
+    region_country: str       # M3 collection 「国家」 (e.g. "美国"); used for creator-pool keying
     ai_category: str
     # Slots left to invite for this project = original 名额 - already_invited_count.
     quota_remaining: int
     # Count of creators already invited to this project (from history.sqlite).
     # Used to display "项目名额" correctly in invite report.
     already_invited_count: int = 0
+    # TikTok One URL region slug (e.g. "us_ttp" / "eu_ttp" / "row"). Used by
+    # scrape/invite.py to navigate to the right region's cooperation tab.
+    # Empty for legacy collection xlsx pre-multi-region; caller falls back to
+    # the first configured region URL.
+    region_slug: str = ""
     preferred: list[PoolCreator] = field(default_factory=list)   # matched via ai_to_preferred_tags
     fallback: list[PoolCreator] = field(default_factory=list)    # matched only via fallback_to_any
     skipped_reason: str = ""   # set when this project can't be invited at all
@@ -314,6 +319,7 @@ def build_today_plans(
         country = str(row.get("国家") or "").strip()
         ai_cat = str(row.get("AI 类型") or "").strip() or "其他"
         original_quota = _row_int(row.get("名额"), default=0)
+        region_slug = str(row.get("region") or "").strip()
 
         already_invited = history.creators_assigned_to_project(history_db, project_id)
         quota_remaining = max(original_quota - len(already_invited), 0)
@@ -327,6 +333,7 @@ def build_today_plans(
                 ai_category=ai_cat,
                 quota_remaining=quota_remaining,
                 already_invited_count=len(already_invited),
+                region_slug=region_slug,
                 skipped_reason=f"no creator pool for region {country!r} "
                                f"(check runtime.yaml invite.creator_sheets)",
             )
@@ -345,6 +352,7 @@ def build_today_plans(
             cfg_invite=cfg_invite,
         )
         plan.already_invited_count = len(already_invited)
+        plan.region_slug = region_slug
         plans.append(plan)
         log(
             f"{project_name}: quota={quota_remaining} "

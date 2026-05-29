@@ -21,6 +21,7 @@ from ..config import require_str as _require_str
 from ..match import InvitePlan
 from ..models import Assignment
 from .browser import headed_chromium
+from .regions import slug_index
 
 ProgressCb = Callable[[str], None]
 LoginWaitCb = Callable[[], None]
@@ -48,8 +49,11 @@ def process_invites(
     on_manual_step: ManualStepCb = _noop,
 ) -> list[InvitePlan]:
     """
-    Execute invites for each plan. Returns the same list with creator_status
-    populated per (project, creator) pair.
+    Multi-region browser flow:
+      1. Group `plans` by region slug (from InvitePlan.region_slug).
+      2. Open ONE browser session, wait for login once.
+      3. For each region with actionable plans: navigate to that region URL,
+         loop projects, open invite drawer, fire invites.
 
     Writes to history.assignments immediately after each successful invite, so
     a mid-batch crash does NOT leave already-sent invites unrecorded (which
@@ -60,59 +64,125 @@ def process_invites(
     delay_max = float(invite_cfg.get("delay_max_sec", 5))
 
     user_data_dir = paths.resolve_from_root(_require_str(cfg, "scrape", "user_data_dir"))
-    start_url = _require_str(cfg, "scrape", "start_url")
     timeout_ms = int((cfg.get("scrape") or {}).get("page_timeout_sec", 30)) * 1000
 
     history.init_db(history_db)
 
-    actionable = [p for p in plans if p.all_picks]
-    if not actionable:
+    slug_map = slug_index(cfg)
+    if not slug_map:
+        raise InviteError("no regions configured in runtime.yaml (scrape.regions / start_url)")
+    grouped = _group_plans_by_region(plans, slug_map)
+    actionable_grouped = [(d, u, s, [p for p in ps if p.all_picks])
+                          for d, u, s, ps in grouped]
+    actionable_grouped = [g for g in actionable_grouped if g[3]]
+
+    if not actionable_grouped:
         on_progress("No actionable plans (everything was skipped). Nothing to do.")
         return plans
     on_progress(
-        f"Will process {len(actionable)} project(s), "
-        f"{sum(len(p.all_picks) for p in actionable)} total invite attempts."
+        f"Will process {sum(len(g[3]) for g in actionable_grouped)} project(s) "
+        f"across {len(actionable_grouped)} region(s), "
+        f"{sum(len(p.all_picks) for g in actionable_grouped for p in g[3])} total invite attempts."
     )
 
-    with headed_chromium(user_data_dir, start_url, timeout_ms) as (_ctx, page):
+    first_url = actionable_grouped[0][1]
+
+    with headed_chromium(user_data_dir, first_url, timeout_ms) as (_ctx, page):
         on_login_ready()
 
-        for pi, plan in enumerate(actionable, start=1):
+        for region_idx, (display, url, slug, region_plans) in enumerate(
+            actionable_grouped, start=1
+        ):
             on_progress(
-                f"\n[project {pi}/{len(actionable)}] "
-                f"{plan.project_name} (id={plan.project_id})"
+                f"\n=== region {region_idx}/{len(actionable_grouped)}: "
+                f"{display} ({slug}) — {len(region_plans)} project(s) ==="
             )
-            try:
-                _ensure_cooperation_tab(page, on_progress, on_manual_step)
-                _open_invite_drawer_for_project(page, plan, on_progress, on_manual_step)
-            except InviteError as e:
-                on_progress(f"  ABORT project: {e}")
-                for c in plan.all_picks:
-                    plan.creator_status[c.handle] = f"invite_failed:setup:{e}"
-                continue
+            if region_idx > 1:
+                page.goto(url)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=15000)
+                except Exception:
+                    page.wait_for_timeout(1500)
 
-            # Cap by live drawer quota — authoritative beats history math.
-            live_remaining = _read_live_remaining_quota(page)
-            picks = plan.all_picks
-            if live_remaining is not None and live_remaining < len(picks):
-                on_progress(
-                    f"  LIVE quota check: drawer shows {live_remaining} slots remaining "
-                    f"(plan had {len(picks)}); capping."
-                )
-                for excess in picks[live_remaining:]:
-                    plan.creator_status[excess.handle] = "skipped:quota_exhausted"
-                picks = picks[:live_remaining]
-
-            for ci, creator in enumerate(picks, start=1):
-                status = _invite_one_creator(page, creator.handle, on_progress, ci, len(picks))
-                plan.creator_status[creator.handle] = status
-                if status == "invited":
-                    _record_one_invite(history_db, plan, creator)
-                _random_sleep(page, delay_min, delay_max)
-
-            _close_invite_drawer(page, on_progress)
+            _process_invites_one_region(
+                page, region_plans, history_db,
+                delay_min, delay_max,
+                on_progress, on_manual_step,
+            )
 
     return plans
+
+
+def _process_invites_one_region(
+    page,
+    region_plans: list[InvitePlan],
+    history_db: Path,
+    delay_min: float,
+    delay_max: float,
+    on_progress: ProgressCb,
+    on_manual_step: ManualStepCb,
+) -> None:
+    """Run invite flow for a single region (page is already on that region URL)."""
+    for pi, plan in enumerate(region_plans, start=1):
+        on_progress(
+            f"\n  [project {pi}/{len(region_plans)}] "
+            f"{plan.project_name} (id={plan.project_id})"
+        )
+        try:
+            _ensure_cooperation_tab(page, on_progress, on_manual_step)
+            _open_invite_drawer_for_project(page, plan, on_progress, on_manual_step)
+        except InviteError as e:
+            on_progress(f"    ABORT project: {e}")
+            for c in plan.all_picks:
+                plan.creator_status[c.handle] = f"invite_failed:setup:{e}"
+            continue
+
+        # Cap by live drawer quota — authoritative beats history math.
+        live_remaining = _read_live_remaining_quota(page)
+        picks = plan.all_picks
+        if live_remaining is not None and live_remaining < len(picks):
+            on_progress(
+                f"    LIVE quota check: drawer shows {live_remaining} slots remaining "
+                f"(plan had {len(picks)}); capping."
+            )
+            for excess in picks[live_remaining:]:
+                plan.creator_status[excess.handle] = "skipped:quota_exhausted"
+            picks = picks[:live_remaining]
+
+        for ci, creator in enumerate(picks, start=1):
+            status = _invite_one_creator(page, creator.handle, on_progress, ci, len(picks))
+            plan.creator_status[creator.handle] = status
+            if status == "invited":
+                _record_one_invite(history_db, plan, creator)
+            _random_sleep(page, delay_min, delay_max)
+
+        _close_invite_drawer(page, on_progress)
+
+
+def _group_plans_by_region(
+    plans: list[InvitePlan],
+    slug_map: dict[str, tuple[str, str]],
+) -> list[tuple[str, str, str, list[InvitePlan]]]:
+    """
+    Group plans by region_slug. Plans with missing/unknown slug fall back to
+    the first configured region (back-compat for collection xlsx from before
+    multi-region).
+
+    Returns list of (display, url, slug, [plans]) in slug_map iteration order.
+    """
+    if not slug_map:
+        return []
+    fallback_slug = next(iter(slug_map.keys()))
+    by_slug: dict[str, list[InvitePlan]] = {}
+    for p in plans:
+        slug = (p.region_slug or "").strip().lower()
+        if slug not in slug_map:
+            slug = fallback_slug
+        by_slug.setdefault(slug, []).append(p)
+    return [
+        (display, url, slug, by_slug.get(slug, []))
+        for slug, (display, url) in slug_map.items()
+    ]
 
 
 def _record_one_invite(history_db: Path, plan: InvitePlan, creator) -> None:

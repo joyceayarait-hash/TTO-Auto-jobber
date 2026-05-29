@@ -175,6 +175,8 @@ C:\projects\tiktok-one-auto\
 - **M5 · 跟踪表自动填表** ✅ — `io_excel.fill_tracking_sheet`(原地写入,保留公式/手填列,强制备份);`tiktok fill`
 - **类别中文化** ✅ — LLM 直出 `游戏 / 生活/工具 / 探店 / 带货 / 评测 / 其他`
 - **M4 · 自动邀请达人** ✅(M4.1-M4.4 完成,M4.5 联调 pending) — `match.py` 纯函数(load_creator_pool + plan_invites + 二段 fallback);`scrape/invite.py` Playwright 邀请流(3 状态识别);`tiktok invite`(默认 dry-run + 每日报告 xlsx)。**首次真实运行可能需要微调 selector**(合作 tab 打开抽屉的按钮 selector 暂未抓快照,留了 fallback 询问用户手点)。
+- **翻译链 fallback** ✅ — Google → LLM(自动检测源语言) → 原文。GFW 屏蔽 Google 翻译时,LLM 用 deepseek-v4-flash(便宜 1/4)兜底翻译,描述送给分类 LLM 不再为空。`translate.chained_translate` + `translate.LLMTranslator`。
+- **多区域 scrape / process / invite** ✅ — `scrape.regions:` 3 区(美区/欧洲/其他)一次跑完。一次登录,自动 page.goto 切区。review xlsx 多一列 `region`(slug 如 `us_ttp`),process 按这列分组循环 URL;invite 按 `InvitePlan.region_slug` 分组循环。`scrape/regions.py` 共享 helper(parse_region_slug / resolve_region_urls / slug_index)。老 review xlsx 没 region 列时回落到第一个区(back-compat)。
 
 ### 待开工
 - **M4.5 · 联调验证**:真页面跑一遍,确认"邀请达人"trigger selector,修任何 NLB 边角问题

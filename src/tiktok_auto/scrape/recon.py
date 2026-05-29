@@ -10,6 +10,8 @@ from ..config import require_str as _require_str
 from .browser import headed_chromium
 from .enrich import enrich_orders
 from .extract import extract_from_html
+from .regions import parse_region_slug as _parse_region_slug
+from .regions import resolve_region_urls as _resolve_region_urls
 
 
 class ScrapeError(Exception):
@@ -132,75 +134,95 @@ def scrape_pending(
     Pure business function: no print, no input, no CLI deps. Progress and
     login-wait flow through the supplied callbacks.
     """
-    start_url = _require_str(cfg, "scrape", "start_url")
     user_data_dir = paths.resolve_from_root(_require_str(cfg, "scrape", "user_data_dir"))
     orders_dir = paths.resolve_from_root(
         (cfg.get("paths") or {}).get("orders_dir") or "data/orders"
     )
     timeout_ms = int((cfg.get("scrape") or {}).get("page_timeout_sec", 30)) * 1000
+    region_urls = _resolve_region_urls(cfg)
+
+    on_progress(f"Will scrape {len(region_urls)} region(s): {list(region_urls.keys())}")
 
     orders: list[dict] = []
+    first_url = next(iter(region_urls.values()))
 
-    with headed_chromium(user_data_dir, start_url, timeout_ms) as (_ctx, page):
-        on_progress(f"Browser opened at {start_url}.")
+    with headed_chromium(user_data_dir, first_url, timeout_ms) as (_ctx, page):
+        on_progress(f"Browser opened at {first_url}.")
         on_login_ready()
 
-        on_progress(f"Current URL: {page.url}")
-        on_progress(f"Page title: {page.title()}")
-        on_progress(f"Frames in page: {len(page.frames)}")
-        for fr in page.frames:
-            on_progress(f"  - frame: {fr.url[:120]}")
-
-        try:
-            page.wait_for_selector("tr.byted-Table-Row", timeout=15000)
-        except Exception as exc:
-            snapshot_path = _save_debug_snapshot(page, "no-rows")
+        for region_idx, (region_display, region_url) in enumerate(region_urls.items(), 1):
+            region_slug = _parse_region_slug(region_url) or region_display
             on_progress(
-                f"Could not find tr.byted-Table-Row within 15s. "
-                f"Saved page HTML to {snapshot_path} for inspection."
+                f"\n=== region {region_idx}/{len(region_urls)}: "
+                f"{region_display} ({region_slug}) ==="
             )
-            raise ScrapeError(
-                "No project rows found. Possible causes: not on the 等待回复 tab, "
-                "wrong selector, or content is inside an iframe. "
-                f"Page HTML snapshot: {snapshot_path}"
-            ) from exc
+            if region_idx > 1:
+                # Login persists across regions in the same browser session.
+                page.goto(region_url)
+            on_progress(f"Current URL: {page.url}")
 
-        on_progress("Login confirmed. Collecting rows...")
-        all_rows = page.locator("tr.byted-Table-Row").all()
-        # Skip header rows (header has <th>, data rows have <td.byted-Table-Cell>).
-        rows = [r for r in all_rows if r.locator("td.byted-Table-Cell").count() > 0]
-        on_progress(
-            f"Total tr.byted-Table-Row matches: {len(all_rows)}; "
-            f"data rows after header filter: {len(rows)}."
-        )
-        if limit is not None:
-            rows = rows[:limit]
-        on_progress(f"Will process {len(rows)} rows.")
-
-        for i, row in enumerate(rows, 1):
-            row_data: dict[str, object] = {}
             try:
-                row_data = dict(_read_row_cells(row))
-                row.click()
-                _wait_for_drawer_ready(page)
-                panel_html = _capture_expanded_panel_html(page)
-                labels = extract_from_html(panel_html) if panel_html else {}
-                row_data["_labels"] = labels
-                on_progress(
-                    f"[{i}/{len(rows)}] OK {row_data.get('project_name', '?')} "
-                    f"(labels: {len(labels)})"
+                page.wait_for_selector("tr.byted-Table-Row", timeout=15000)
+            except Exception:
+                snapshot_path = _save_debug_snapshot(
+                    page, f"no-rows-{region_slug}"
                 )
-                _close_drawer(page)
-                page.wait_for_timeout(300)
-            except Exception as exc:
-                row_data["_error"] = str(exc)
-                on_progress(f"[{i}/{len(rows)}] FAIL {exc}")
-            orders.append(row_data)
+                on_progress(
+                    f"Region {region_display}: no project rows within 15s. "
+                    f"Saved HTML snapshot to {snapshot_path}. Skipping this region."
+                )
+                # Don't abort the whole scrape — other regions might still work.
+                continue
+
+            all_rows = page.locator("tr.byted-Table-Row").all()
+            rows = [r for r in all_rows if r.locator("td.byted-Table-Cell").count() > 0]
+            on_progress(
+                f"  Region {region_display}: {len(all_rows)} total / "
+                f"{len(rows)} data rows."
+            )
+            if limit is not None:
+                rows = rows[:limit]
+                on_progress(f"  Capped to first {len(rows)} for this region (--limit).")
+
+            for i, row in enumerate(rows, 1):
+                row_data: dict[str, object] = {
+                    "_region_slug": region_slug,
+                    "_region_display": region_display,
+                }
+                try:
+                    row_data.update(_read_row_cells(row))
+                    row.click()
+                    _wait_for_drawer_ready(page)
+                    panel_html = _capture_expanded_panel_html(page)
+                    labels = extract_from_html(panel_html) if panel_html else {}
+                    row_data["_labels"] = labels
+                    on_progress(
+                        f"  [{i}/{len(rows)}] OK {row_data.get('project_name', '?')} "
+                        f"(labels: {len(labels)})"
+                    )
+                    _close_drawer(page)
+                    page.wait_for_timeout(300)
+                except Exception as exc:
+                    row_data["_error"] = str(exc)
+                    on_progress(f"  [{i}/{len(rows)}] FAIL {exc}")
+                orders.append(row_data)
+
+        if _scrape_unraised_zero(orders, region_urls):
+            raise ScrapeError(
+                "Every region returned zero rows. Likely causes: not on the "
+                "等待回复 sub-tab in any region, selector mismatch, or content "
+                "in an iframe. Inspect data/.devtools-snapshots/ for the HTML."
+            )
 
     if not skip_enrich:
-        on_progress("Enriching with translation + AI classify...")
+        on_progress(f"\nEnriching {len(orders)} orders (translation + classify)...")
         enrich_orders(orders, cfg, on_progress=on_progress)
 
     out = write_orders_json(orders, orders_dir)
     on_progress(f"Wrote {out}")
     return out
+
+
+def _scrape_unraised_zero(orders: list[dict], regions: dict[str, str]) -> bool:
+    """If we attempted >=1 region but extracted 0 rows total, treat as error."""
+    return len(regions) >= 1 and len(orders) == 0

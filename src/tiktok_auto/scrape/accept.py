@@ -10,6 +10,7 @@ from ..config import require_str as _require_str
 from ..models import AcceptResult, ReviewedOrder
 from .browser import headed_chromium
 from .extract import extract_from_html
+from .regions import slug_index
 
 ProgressCb = Callable[[str], None]
 LoginWaitCb = Callable[[], None]
@@ -100,92 +101,165 @@ def process_decisions(
     on_manual_step: ManualStepCb = _noop,
 ) -> list[AcceptResult]:
     """
-    Browser flow: for each row decision in Excel order, click 接受 or 拒绝 and
-    confirm the popover. Then switch to cooperation tab and capture full detail
-    for the accepted rows.
+    Multi-region browser flow:
+      1. Group `reviewed` by region slug (from review xlsx 'region' column).
+      2. Open ONE browser session, wait for login once.
+      3. For each region with actionable rows: navigate to that region URL,
+         click 邀请 tab, accept/reject rows, click 合作 tab, capture details.
 
-    Returns one AcceptResult per non-skip row (accepts + rejects + failures).
+    Rows whose region slug isn't in `scrape.regions` (or is blank, e.g. old
+    review xlsx from single-region era) fall back to the first configured
+    region — back-compat for pre-multi-region installs.
     """
-    start_url = _require_str(cfg, "scrape", "start_url")
     user_data_dir = paths.resolve_from_root(_require_str(cfg, "scrape", "user_data_dir"))
     timeout_ms = int((cfg.get("scrape") or {}).get("page_timeout_sec", 30)) * 1000
+
+    slug_map = slug_index(cfg)
+    if not slug_map:
+        raise AcceptError("no regions configured in runtime.yaml (scrape.regions / start_url)")
+    grouped = _group_reviewed_by_region(reviewed, slug_map)
+
+    actionable_total = sum(
+        len([r for r in rows if r.decision in ("accept", "reject")])
+        for *_, rows in grouped
+    )
+    if actionable_total == 0:
+        on_progress("Nothing marked accept=Y or accept=N. Nothing to do.")
+        return []
+
+    first_url = grouped[0][1]
+    all_results: list[AcceptResult] = []
+
+    with headed_chromium(user_data_dir, first_url, timeout_ms) as (_ctx, page):
+        on_progress(f"Browser opened at {first_url}.")
+        on_login_ready()
+
+        for region_idx, (display, url, slug, region_rows) in enumerate(grouped, 1):
+            actionable = [r for r in region_rows if r.decision in ("accept", "reject")]
+            if not actionable:
+                on_progress(
+                    f"\n--- region {display} ({slug}): no actionable rows; skipping. ---"
+                )
+                continue
+            on_progress(
+                f"\n=== region {region_idx}/{len(grouped)}: "
+                f"{display} ({slug}) — {len(actionable)} actionable rows ==="
+            )
+            if region_idx > 1 or _parse_region(page.url) != slug:
+                page.goto(url)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=15000)
+                except Exception:
+                    page.wait_for_timeout(1500)
+
+            region_results = _process_one_region(
+                page, actionable, cfg, on_progress, on_manual_step,
+            )
+            all_results.extend(region_results)
+
+    return all_results
+
+
+def _process_one_region(
+    page,
+    actionable: list[ReviewedOrder],
+    cfg: dict,
+    on_progress: ProgressCb,
+    on_manual_step: ManualStepCb,
+) -> list[AcceptResult]:
+    """Single-region: accept/reject loop + cooperation capture for matched."""
     accept_cfg = cfg.get("accept") or {}
     delay_min = float(accept_cfg.get("delay_min_sec", 2))
     delay_max = float(accept_cfg.get("delay_max_sec", 5))
 
-    actionable = [r for r in reviewed if r.decision in ("accept", "reject")]
-    if not actionable:
-        on_progress("Nothing marked accept=Y or accept=N. Nothing to do.")
-        return []
+    if not _click_tab(page, "邀请", on_progress):
+        on_manual_step("Click the '邀请' tab in the browser, then press Enter.")
+    page.wait_for_timeout(500)
 
+    on_progress(
+        f"  Processing {len(actionable)} decisions "
+        f"({sum(1 for r in actionable if r.decision == 'accept')} accept, "
+        f"{sum(1 for r in actionable if r.decision == 'reject')} reject)..."
+    )
     results: list[AcceptResult] = []
+    for i, ro in enumerate(actionable, 1):
+        action = "接受" if ro.decision == "accept" else "拒绝"
+        res = _execute_action_in_row(page, ro, action, on_progress, i, len(actionable))
+        results.append(res)
+        _random_sleep(page, delay_min, delay_max)
 
-    with headed_chromium(user_data_dir, start_url, timeout_ms) as (_ctx, page):
-        on_progress(f"Browser opened at {start_url}.")
-        on_login_ready()
+    accepted = [r for r in results if r.status == "accepted"]
+    if not accepted:
+        on_progress("  No accepts succeeded in this region. Skipping cooperation capture.")
+        return results
 
-        if not _click_tab(page, "邀请", on_progress):
-            on_manual_step("Click the '邀请' tab in the browser, then press Enter.")
-        page.wait_for_timeout(500)
-
-        on_progress(
-            f"Processing {len(actionable)} decisions "
-            f"({sum(1 for r in actionable if r.decision == 'accept')} accept, "
-            f"{sum(1 for r in actionable if r.decision == 'reject')} reject)..."
+    if not _click_tab(page, "合作", on_progress):
+        on_manual_step(
+            "Click the '合作' tab in the browser, then press Enter to continue."
         )
-        for i, ro in enumerate(actionable, 1):
-            action = "接受" if ro.decision == "accept" else "拒绝"
-            res = _execute_action_in_row(page, ro, action, on_progress, i, len(actionable))
-            results.append(res)
-            _random_sleep(page, delay_min, delay_max)
 
-        accepted = [r for r in results if r.status == "accepted"]
-        if not accepted:
-            on_progress("No accepts succeeded. Skipping cooperation capture.")
-            return results
+    _sort_cooperation_by_update_desc(page, on_progress)
+    page.wait_for_timeout(1500)
 
-        if not _click_tab(page, "合作", on_progress):
-            on_manual_step(
-                "Click the '合作' tab in the browser, then press Enter to continue."
+    coop_rows = _read_cooperation_rows(page, limit=len(accepted) * 2)
+    on_progress(f"  Captured {len(coop_rows)} cooperation rows for matching.")
+
+    accepted_names = [r.reviewed.project_name for r in accepted]
+    pairings = match_cooperation_rows(accepted_names, coop_rows)
+
+    for accept_idx, coop_idx in pairings:
+        result = accepted[accept_idx]
+        if coop_idx is None:
+            result.status = "unmatched"
+            result.error = (
+                "Could not locate this project in cooperation tab top rows. "
+                "Check manually."
+            )
+            continue
+        coop = coop_rows[coop_idx]
+        result.project_id = coop.get("project_id", "")
+        result.region = coop.get("region", "")
+        try:
+            drawer_html = _open_drawer_and_capture(page, coop_idx)
+            result.labels = extract_from_html(drawer_html)
+            result.status = "matched"
+            on_progress(
+                f"  Matched '{result.reviewed.project_name}' -> "
+                f"ID {result.project_id} (labels: {len(result.labels)})"
+            )
+        except Exception as exc:
+            result.status = "matched_no_detail"
+            result.error = str(exc)
+            on_progress(
+                f"  Matched '{result.reviewed.project_name}' but drawer open failed: {exc}"
             )
 
-        _sort_cooperation_by_update_desc(page, on_progress)
-        page.wait_for_timeout(1500)
-
-        coop_rows = _read_cooperation_rows(page, limit=len(accepted) * 2)
-        on_progress(f"Captured {len(coop_rows)} cooperation rows for matching.")
-
-        accepted_names = [r.reviewed.project_name for r in accepted]
-        pairings = match_cooperation_rows(accepted_names, coop_rows)
-
-        for accept_idx, coop_idx in pairings:
-            result = accepted[accept_idx]
-            if coop_idx is None:
-                result.status = "unmatched"
-                result.error = (
-                    "Could not locate this project in cooperation tab top rows. "
-                    "Check manually."
-                )
-                continue
-            coop = coop_rows[coop_idx]
-            result.project_id = coop.get("project_id", "")
-            result.region = coop.get("region", "")
-            try:
-                drawer_html = _open_drawer_and_capture(page, coop_idx)
-                result.labels = extract_from_html(drawer_html)
-                result.status = "matched"
-                on_progress(
-                    f"Matched '{result.reviewed.project_name}' -> "
-                    f"ID {result.project_id} (labels: {len(result.labels)})"
-                )
-            except Exception as exc:
-                result.status = "matched_no_detail"
-                result.error = str(exc)
-                on_progress(
-                    f"Matched '{result.reviewed.project_name}' but drawer open failed: {exc}"
-                )
-
     return results
+
+
+def _group_reviewed_by_region(
+    reviewed: list[ReviewedOrder],
+    slug_map: dict[str, tuple[str, str]],
+) -> list[tuple[str, str, str, list[ReviewedOrder]]]:
+    """
+    Group `reviewed` by region slug (from raw['region']). Rows with missing /
+    unrecognized region go to the first configured region (back-compat).
+
+    Returns list of (display, url, slug, [rows]) in slug_map iteration order
+    so the user sees a stable, yaml-driven region sequence.
+    """
+    if not slug_map:
+        return []
+    fallback_slug = next(iter(slug_map.keys()))
+    by_slug: dict[str, list[ReviewedOrder]] = {}
+    for r in reviewed:
+        raw_slug = str(r.raw.get("region") or "").strip().lower()
+        slug = raw_slug if raw_slug in slug_map else fallback_slug
+        by_slug.setdefault(slug, []).append(r)
+    return [
+        (display, url, slug, by_slug.get(slug, []))
+        for slug, (display, url) in slug_map.items()
+    ]
 
 
 def _execute_action_in_row(
