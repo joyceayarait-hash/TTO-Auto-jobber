@@ -19,10 +19,18 @@ dedup:
 scrape:
   # Persistent Chromium profile (cookies / login state). Gitignored.
   user_data_dir: data/.playwright-profile
-  # 启动后落地的 URL(等待回复 tab / 合作 tab 都从这里手动切)
-  start_url: "https://ads.tiktok.com/creative/forpartners/management/campaigns?region=us_ttp"
   # 单页等待 + 操作超时(秒)
   page_timeout_sec: 30
+  # 多区域:工具会依次 page.goto 这里每个 URL 抓取(一次登录,所有区一起跑)。
+  # Key = 区域显示名(只用于日志)。Value = 完整 TikTok One URL(含 ?region=xxx)。
+  # 项目会自动 tag 上自己的 region slug(us_ttp / eu_ttp / row 等),后续
+  # process / invite 会根据 slug 找回对应区域 URL 操作。
+  regions:
+    美区: "https://ads.tiktok.com/creative/forpartners/management/campaigns?region=us_ttp"
+    欧洲: "https://ads.tiktok.com/creative/forpartners/management/campaigns?region=eu_ttp"
+    其他: "https://ads.tiktok.com/creative/forpartners/management/campaigns?region=row"
+  # Back-compat fallback: 如果上面 regions: 为空,工具退回单区模式用这个 URL
+  start_url: "https://ads.tiktok.com/creative/forpartners/management/campaigns?region=us_ttp"
 
 accept:
   # 每单接受之间的随机延迟范围(秒),避免行为过于机械
