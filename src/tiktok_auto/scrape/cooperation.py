@@ -43,6 +43,9 @@ def scrape_all_rows(page, on_progress: ProgressCb) -> list[dict]:
 
     Stops when: a page returns no new project_ids, OR the pager 'next' is
     disabled, OR safety cap reached.
+
+    If page 1 has rows but zero project IDs extracted, dumps the raw page
+    HTML to data/.devtools-snapshots/ so we can diagnose the layout mismatch.
     """
     page_url = page.url or ""
     default_region = _parse_region(page_url)
@@ -65,12 +68,50 @@ def scrape_all_rows(page, on_progress: ProgressCb) -> list[dict]:
             f"    cooperation page {page_idx}: "
             f"{len(page_rows)} rows visible, {new_in_page} new IDs"
         )
+        # Suspicious: rows present but no IDs extracted → dump HTML for diagnosis.
+        if page_idx == 1 and len(page_rows) > 0 and new_in_page == 0:
+            snap = _dump_diagnostic_snapshot(page, default_region or "unknown", "no-ids")
+            on_progress(f"    SUSPICIOUS: 0 IDs from {len(page_rows)} rows. HTML dumped to {snap}")
         if new_in_page == 0 and page_idx > 1:
             on_progress(f"    no new rows on page {page_idx}; stopping pagination.")
             break
         if not _click_next_page(page, on_progress):
             on_progress(f"    no enabled next button after page {page_idx}; done.")
             break
+    return out
+
+
+def _dump_diagnostic_snapshot(page, region_hint: str, tag: str) -> Path:
+    """Save current page HTML to data/.devtools-snapshots/ for offline diagnosis."""
+    from datetime import datetime as _dt
+
+    from .. import paths
+
+    snap_dir = paths.data_path(".devtools-snapshots")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    ts = _dt.now().strftime("%Y-%m-%d-%H%M%S")
+    out = snap_dir / f"{ts}-coop-{region_hint}-{tag}.html"
+    try:
+        html = page.content()
+    except Exception as exc:
+        html = f"<!-- snapshot capture failed: {exc} -->"
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+def dump_coop_rows_snapshot(rows: list[dict], tag: str) -> Path | None:
+    """Dump coop rows as JSON to data/.devtools-snapshots/ for diagnosis. Returns path."""
+    if not rows:
+        return None
+    from datetime import datetime as _dt
+
+    from .. import paths
+
+    snap_dir = paths.data_path(".devtools-snapshots")
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    ts = _dt.now().strftime("%Y-%m-%d-%H%M%S")
+    out = snap_dir / f"{ts}-coop-rows-{tag}.json"
+    out.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
     return out
 
 
@@ -187,11 +228,15 @@ def match_with_ai(
     provider,
     on_progress: ProgressCb,
     cost_log: Path | None = None,
+    max_attempts: int = 2,
 ) -> dict[int, int | None]:
     """
     Ask the LLM to pair accepted items (each with name + brand + ai_category
-    + region) to cooperation candidate rows. Conservative: returns None when
-    the LLM is unsure.
+    + region) to cooperation candidate rows.
+
+    Retries up to `max_attempts` times on empty response or invalid JSON
+    (DeepSeek occasionally returns '' on transient errors). Returns None for
+    each accepted item if every attempt fails.
 
     Caller should typically call this AFTER `match_exact` for the leftovers,
     not on the full list — keeps prompts small and pairings auditable.
@@ -207,59 +252,79 @@ def match_with_ai(
         f"ai_category={a.get('ai_category', '')!r}, region={a.get('region', '')!r}"
         for i, a in enumerate(accepted_meta)
     )
+    # Cells trimmed to 6 entries — enough for brand/region/status/quota signals
+    # without flooding the LLM with noise (long descriptions, video guides).
     cand_lines = "\n".join(
         f"{chr(65 + i)}. project_name={c.get('project_name', '')!r}, "
         f"project_id={c.get('project_id', '')!r}, region={c.get('region', '')!r}, "
-        f"cells={c.get('cells', [])[:10]}"
+        f"cells={[str(s)[:60] for s in c.get('cells', [])[:6]]}"
         for i, c in enumerate(cands)
     )
     system = (
         "You match newly-accepted TikTok One projects to their cooperation-tab "
-        "rows. Project names may differ slightly (truncation, suffix, brand prefix). "
-        "Use brand, region, ai_category, and cell contents (status, remaining slots, "
-        "time remaining like '20h') as signals. Be CONSERVATIVE: return \"none\" "
-        "when no candidate is a confident match."
+        "rows. Project names may differ (truncation, suffix, brand prefix, "
+        "translation). Use brand + region + ai_category + cell contents "
+        "(status, remaining slots, time remaining like '20h') as signals. "
+        "MAKE A BEST GUESS when brand or region matches strongly even if the "
+        "project name is different — many cooperation entries don't keep the "
+        "original 邀请-tab name verbatim. Return \"none\" ONLY when no candidate "
+        "has any brand/region/category overlap."
     )
     user = (
         f"JUST ACCEPTED (find each in cooperation):\n{accepted_lines}\n\n"
         f"COOPERATION CANDIDATES:\n{cand_lines}\n\n"
         "For each numbered accepted item, identify the matching cooperation "
         "letter (A/B/C/...) or \"none\".\n"
-        "Output STRICT JSON only, no prose: "
+        "Output STRICT JSON only, no prose, no markdown. Example: "
         '{"1": "A", "2": "none", "3": "B"}'
     )
     on_progress(
         f"  AI-pairing: {len(accepted_meta)} accepted × {len(cands)} candidates"
     )
-    response = provider.complete(system=system, user=user, max_tokens=512)
-    if cost_log is not None:
-        from ..llm.cost import record
-        record(cost_log, response, purpose="coop_match")
 
-    text = (response.text or "").strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        text = "\n".join(lines[1:-1] if lines and lines[-1].startswith("```") else lines[1:])
-        text = text.strip()
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as e:
-        on_progress(f"  AI pairing JSON parse failed ({e}); raw: {response.text[:200]!r}")
-        return {i: None for i in range(len(accepted_meta))}
+    last_err = ""
+    for attempt in range(max(1, max_attempts)):
+        response = provider.complete(system=system, user=user, max_tokens=512)
+        if cost_log is not None:
+            from ..llm.cost import record
+            record(cost_log, response, purpose="coop_match")
 
-    out: dict[int, int | None] = {}
-    for i in range(len(accepted_meta)):
-        val = data.get(str(i + 1))
-        if not isinstance(val, str) or val.strip().lower() == "none":
-            out[i] = None
+        text = (response.text or "").strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            text = "\n".join(
+                lines[1:-1] if lines and lines[-1].startswith("```") else lines[1:]
+            ).strip()
+        if not text:
+            last_err = "empty response"
+            suffix = "retrying" if attempt + 1 < max_attempts else "final"
+            on_progress(f"  AI attempt {attempt + 1}: empty ({suffix})")
             continue
-        letter = val.strip().upper()[:1]
-        if not letter.isalpha():
-            out[i] = None
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as e:
+            last_err = f"JSON parse failed ({e})"
+            on_progress(
+                f"  AI attempt {attempt + 1}: {last_err}; raw: {response.text[:200]!r}"
+            )
             continue
-        idx = ord(letter) - 65
-        out[i] = idx if 0 <= idx < len(cands) else None
-    return out
+
+        out: dict[int, int | None] = {}
+        for i in range(len(accepted_meta)):
+            val = data.get(str(i + 1))
+            if not isinstance(val, str) or val.strip().lower() == "none":
+                out[i] = None
+                continue
+            letter = val.strip().upper()[:1]
+            if not letter.isalpha():
+                out[i] = None
+                continue
+            idx = ord(letter) - 65
+            out[i] = idx if 0 <= idx < len(cands) else None
+        return out
+
+    on_progress(f"  AI pairing failed after {max_attempts} attempts: {last_err}")
+    return {i: None for i in range(len(accepted_meta))}
 
 
 # ---------- shared helpers ----------

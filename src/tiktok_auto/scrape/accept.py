@@ -241,6 +241,7 @@ def capture_cooperation(
     all_coop = cooperation.scrape_all_rows(page, on_progress)
     on_progress(f"  Captured {len(all_coop)} unique cooperation rows total.")
 
+    region_tag = (accepted[0].reviewed.raw.get("region") or "unknown")
     candidates = cooperation.filter_fresh_accept_candidates(all_coop)
     if not candidates:
         on_progress(
@@ -294,6 +295,14 @@ def capture_cooperation(
 
     # Apply pairings + fill labels from scrape JSON if provided
     labels_by_name = labels_by_name or {}
+    final_matched = sum(1 for v in final_pairings.values() if v is not None)
+    if final_matched == 0 and all_coop:
+        snap = cooperation.dump_coop_rows_snapshot(all_coop, region_tag)
+        if snap:
+            on_progress(
+                f"  DEBUG: 0 matches in this region. Coop rows dumped to {snap} "
+                f"— paste it back for diagnosis."
+            )
     for ai, ci in final_pairings.items():
         result = accepted[ai]
         if ci is None:
