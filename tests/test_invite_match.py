@@ -244,6 +244,55 @@ def test_load_creator_pool_handles_float_user_id(tmp_path):
     assert creator.user_id == "1234567890"
 
 
+def test_invite_plan_original_quota_property():
+    """original_quota = quota_remaining + already_invited_count."""
+    from tiktok_auto.match import InvitePlan
+    plan = InvitePlan(
+        project_id="p", project_name="P", region_country="美国", ai_category="游戏",
+        quota_remaining=3, already_invited_count=7,
+    )
+    assert plan.original_quota == 10
+
+    plan2 = InvitePlan(
+        project_id="p", project_name="P", region_country="美国", ai_category="游戏",
+        quota_remaining=5,  # default already_invited_count=0
+    )
+    assert plan2.original_quota == 5
+
+
+def test_build_today_plans_sets_already_invited_count(tmp_path):
+    """build_today_plans must populate already_invited_count so 项目名额 is right."""
+    from datetime import date, datetime
+
+    from tiktok_auto import history
+    from tiktok_auto.match import build_today_plans
+    from tiktok_auto.models import Assignment
+
+    db = tmp_path / "h.sqlite"
+    history.init_db(db)
+    history.record_assignment(db, Assignment(
+        project_name="P1", project_id="100", creator_id="c1",
+        accepted_at=datetime.now(), status="invited",
+    ))
+    history.record_assignment(db, Assignment(
+        project_name="P1", project_id="100", creator_id="c2",
+        accepted_at=datetime.now(), status="invited",
+    ))
+
+    pool = {"美国": [_creator("alpha", "游戏类")]}
+    today = date.today()
+    rows = [{
+        "接受时间": f"{today.isoformat()}T10:00:00",
+        "项目名": "P1", "项目ID": "100", "国家": "美国",
+        "AI 类型": "游戏", "名额": 5,
+    }]
+    plans = build_today_plans(rows, pool, db, CFG_INVITE)
+    assert len(plans) == 1
+    assert plans[0].already_invited_count == 2
+    assert plans[0].quota_remaining == 3   # 5 - 2
+    assert plans[0].original_quota == 5     # reconstructed
+
+
 def test_load_creator_pool_preserves_string_user_id(tmp_path):
     """Production case: user_id is text-formatted in xlsx, preserving full precision."""
     xlsx = tmp_path / "creators.xlsx"
@@ -257,3 +306,27 @@ def test_load_creator_pool_preserves_string_user_id(tmp_path):
     pool = load_creator_pool(xlsx, {"美区项目达人": "美国"})
     creator = pool["美国"][0]
     assert creator.user_id == "7478940712308311082"
+
+
+# ---------- write_creators_template_workbook ----------
+
+def test_write_creators_template_workbook_is_loadable(tmp_path):
+    """Template must produce a workbook that load_creator_pool can read end-to-end."""
+    from tiktok_auto.io_excel import write_creators_template_workbook
+    out = tmp_path / "creators.xlsx"
+    write_creators_template_workbook(out)
+    assert out.exists()
+
+    sheet_map = {
+        "美区项目达人": "美国",
+        "法区项目达人": "法国",
+        "英国项目达人": "英国",
+    }
+    pool = load_creator_pool(out, sheet_map)
+    # 美区 has one example row; others are headers only.
+    assert "美国" in pool
+    assert len(pool["美国"]) == 1
+    assert pool["美国"][0].handle == "example_handle"
+    assert pool["美国"][0].tags == {"游戏"}
+    assert pool["法国"] == []
+    assert pool["英国"] == []

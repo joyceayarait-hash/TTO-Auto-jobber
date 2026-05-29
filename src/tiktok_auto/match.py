@@ -33,20 +33,29 @@ class InvitePlan:
     project_name: str
     region_country: str
     ai_category: str
+    # Slots left to invite for this project = original 名额 - already_invited_count.
     quota_remaining: int
+    # Count of creators already invited to this project (from history.sqlite).
+    # Used to display "项目名额" correctly in invite report.
+    already_invited_count: int = 0
     preferred: list[PoolCreator] = field(default_factory=list)   # matched via ai_to_preferred_tags
     fallback: list[PoolCreator] = field(default_factory=list)    # matched only via fallback_to_any
     skipped_reason: str = ""   # set when this project can't be invited at all
     # M4.4 fills these after Playwright execution:
     #   key   = creator.handle
     #   value = status string ("invited" / "creator_disabled" / "creator_already_invited"
-    #                          / "creator_not_found" / "invite_failed:{reason}")
+    #                          / "creator_not_found" / "invite_failed:{reason}"
+    #                          / "skipped:quota_exhausted")
     # M4.3 dry-run leaves it empty; report writer defaults to "planned".
     creator_status: dict[str, str] = field(default_factory=dict)
 
     @property
     def all_picks(self) -> list[PoolCreator]:
         return self.preferred + self.fallback
+
+    @property
+    def original_quota(self) -> int:
+        return self.quota_remaining + self.already_invited_count
 
 
 # ---------- normalization ----------
@@ -306,9 +315,7 @@ def build_today_plans(
         ai_cat = str(row.get("AI 类型") or "").strip() or "其他"
         original_quota = _row_int(row.get("名额"), default=0)
 
-        already_invited = history.creators_assigned_in_window(
-            history_db, project_id, days=99999,
-        ) if project_id else set()
+        already_invited = history.creators_assigned_to_project(history_db, project_id)
         quota_remaining = max(original_quota - len(already_invited), 0)
 
         pool = creator_pool.get(country, [])
@@ -319,6 +326,7 @@ def build_today_plans(
                 region_country=country,
                 ai_category=ai_cat,
                 quota_remaining=quota_remaining,
+                already_invited_count=len(already_invited),
                 skipped_reason=f"no creator pool for region {country!r} "
                                f"(check runtime.yaml invite.creator_sheets)",
             )
@@ -336,6 +344,7 @@ def build_today_plans(
             already_invited_ids=already_invited,
             cfg_invite=cfg_invite,
         )
+        plan.already_invited_count = len(already_invited)
         plans.append(plan)
         log(
             f"{project_name}: quota={quota_remaining} "

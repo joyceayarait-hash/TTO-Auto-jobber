@@ -45,6 +45,20 @@ def get_api_key(cfg: dict, provider: str) -> str:
     )
 
 
+def require_str(cfg: dict, *path: str) -> str:
+    """Look up a nested string config value or raise ConfigError with a clear path."""
+    cur: object = cfg
+    for key in path:
+        if not isinstance(cur, dict) or key not in cur:
+            raise ConfigError(f"runtime.yaml missing required setting: {'.'.join(path)}")
+        cur = cur[key]
+    if not isinstance(cur, str) or not cur.strip():
+        raise ConfigError(
+            f"runtime.yaml setting {'.'.join(path)} is empty — fill it before running."
+        )
+    return cur
+
+
 def _deep_merge(base: dict, override: dict) -> None:
     for k, v in override.items():
         if isinstance(v, dict) and isinstance(base.get(k), dict):

@@ -5,11 +5,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from . import history, paths
-from .models import AcceptResult, Creator, ReviewedOrder
+from .models import AcceptResult, ReviewedOrder
+
+if TYPE_CHECKING:
+    from .match import InvitePlan
 
 REVIEW_COLUMNS = [
     "项目名",
@@ -29,16 +33,6 @@ REVIEW_COLUMNS = [
     "notes",
 ]
 
-CREATOR_COLUMNS = [
-    "creator_id",
-    "handle",
-    "display_name",
-    "category",
-    "region",
-    "active",
-    "notes",
-]
-
 INVITE_REPORT_COLUMNS = [
     "项目名",
     "项目ID",
@@ -55,45 +49,6 @@ INVITE_REPORT_COLUMNS = [
     "status",        # planned / invited / skipped:... / invite_failed:...
     "备注",
 ]
-
-
-_TRUTHY = {"y", "yes", "true", "1"}
-_FALSY = {"n", "no", "false", "0", ""}
-
-
-def _to_bool(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    text = str(value).strip().lower()
-    if text in _TRUTHY:
-        return True
-    if text in _FALSY:
-        return False
-    raise ValueError(f"Cannot interpret active flag: {value!r}")
-
-
-def load_creators(path: Path) -> list[Creator]:
-    df = pd.read_excel(path, engine="openpyxl", dtype=object)
-    missing = [c for c in CREATOR_COLUMNS if c not in df.columns]
-    if missing:
-        raise ValueError(
-            f"Creator workbook {path} is missing columns: {missing}. "
-            f"Expected: {CREATOR_COLUMNS}"
-        )
-    creators: list[Creator] = []
-    for row in df.to_dict(orient="records"):
-        creators.append(
-            Creator(
-                creator_id=str(row["creator_id"]).strip(),
-                handle=str(row["handle"]).strip(),
-                display_name=str(row["display_name"]).strip(),
-                category=str(row["category"]).strip(),
-                region=str(row["region"]).strip(),
-                active=_to_bool(row["active"]),
-                notes="" if pd.isna(row["notes"]) else str(row["notes"]).strip(),
-            )
-        )
-    return creators
 
 
 COLLECTION_COLUMNS = [
@@ -378,7 +333,22 @@ def fill_tracking_sheet(
 
     from openpyxl import load_workbook
     wb = load_workbook(tracking_xlsx)
-    ws = wb.active
+    sheet_name = tcfg.get("sheet_name")
+    if sheet_name:
+        if sheet_name not in wb.sheetnames:
+            raise FillError(
+                f"Tracking xlsx has no sheet named {sheet_name!r}. "
+                f"Available: {wb.sheetnames}"
+            )
+        ws = wb[sheet_name]
+    else:
+        ws = wb.active
+        if len(wb.sheetnames) > 1:
+            log(
+                f"WARN: tracking xlsx has {len(wb.sheetnames)} sheets "
+                f"({wb.sheetnames}); only the active one ({ws.title!r}) will be "
+                f"modified. Set tracking.sheet_name in runtime.yaml to be explicit."
+            )
 
     header_to_col: dict[str, int] = {}
     for cell in ws[header_row]:
@@ -587,29 +557,28 @@ def _make_url_resolver(primary_key: str, url_format: str, default_region: str):
 
 # ---------- M4: invite report ----------
 
-def write_invite_report(plans: list, out_path: Path) -> Path:
+def write_invite_report(plans: list[InvitePlan], out_path: Path) -> Path:
     """
     Dump a list of match.InvitePlan into an xlsx report.
 
     Layout: one row per (project × creator) pair. Projects with empty plans
     (skipped) get one row each with creator fields blank and status set.
-    Imported lazily to keep io_excel module free of the match dependency.
+    Imported lazily to keep io_excel module free of the match dependency at runtime.
     """
-    from .match import InvitePlan  # local import — no module-level coupling
+    from .match import InvitePlan as _InvitePlan  # runtime check only
 
     rows: list[dict] = []
     for plan in plans:
-        if not isinstance(plan, InvitePlan):
+        if not isinstance(plan, _InvitePlan):
             raise TypeError(f"expected InvitePlan, got {type(plan).__name__}")
-        invited_count = 0  # M4.3 dry-run doesn't yet read history; CLI fills this later
         if not plan.all_picks:
-            rows.append(_invite_row_skeleton(plan, invited_count) | {
+            rows.append(_invite_row_skeleton(plan) | {
                 "本次计划数": 0,
                 "status": f"skipped: {plan.skipped_reason}" if plan.skipped_reason else "skipped",
             })
             continue
         for creator in plan.preferred:
-            rows.append(_invite_row_skeleton(plan, invited_count) | {
+            rows.append(_invite_row_skeleton(plan) | {
                 "本次计划数": len(plan.all_picks),
                 "达人handle": creator.handle,
                 "达人user_id": creator.user_id,
@@ -619,7 +588,7 @@ def write_invite_report(plans: list, out_path: Path) -> Path:
                 "status": plan.creator_status.get(creator.handle, "planned"),
             })
         for creator in plan.fallback:
-            rows.append(_invite_row_skeleton(plan, invited_count) | {
+            rows.append(_invite_row_skeleton(plan) | {
                 "本次计划数": len(plan.all_picks),
                 "达人handle": creator.handle,
                 "达人user_id": creator.user_id,
@@ -639,14 +608,14 @@ def write_invite_report(plans: list, out_path: Path) -> Path:
     return out_path
 
 
-def _invite_row_skeleton(plan, invited_count: int) -> dict:
+def _invite_row_skeleton(plan: InvitePlan) -> dict:
     return {
         "项目名": plan.project_name,
         "项目ID": plan.project_id,
         "国家": plan.region_country,
         "AI类型": plan.ai_category,
-        "项目名额": plan.quota_remaining + invited_count,
-        "已邀请数": invited_count,
+        "项目名额": plan.original_quota,
+        "已邀请数": plan.already_invited_count,
         "本次计划数": 0,
         "达人handle": "",
         "达人user_id": "",
@@ -672,25 +641,50 @@ def _style_invite_report(ws, row_count: int) -> None:
         cell.alignment = Alignment(horizontal="center", vertical="center")
 
 
-def creators_template_dataframe() -> pd.DataFrame:
-    sample = [
-        {
-            "creator_id": "c001",
-            "handle": "example_gamer",
-            "display_name": "Example Gamer",
-            "category": "game",
-            "region": "US",
-            "active": "Y",
-            "notes": "sample row — delete before real use",
-        },
-        {
-            "creator_id": "c002",
-            "handle": "example_lifestyle",
-            "display_name": "Example Lifestyle",
-            "category": "lifestyle",
-            "region": "JP",
-            "active": "Y",
-            "notes": "",
-        },
+CREATOR_POOL_SHEET_COLUMNS = [
+    "达人名称",
+    "达人国家",
+    "User_id",
+    "-",
+    "信用分",
+    "粉丝数",
+    "达人垂类",
+    "粉丝画像",
+    "形象照片",
+    "主页链接",
+    "主页预览",
+    "广告素材1",
+    "广告素材2",
+    "广告素材3",
+    "账号状态",
+]
+
+
+def write_creators_template_workbook(out_path: Path) -> Path:
+    """
+    Write a multi-sheet creators.xlsx skeleton matching the per-region layout
+    the M4 loader expects. One sheet per region in `invite.creator_sheets`
+    default. User fills rows in by hand.
+    """
+    from openpyxl import Workbook
+
+    default_sheets = [
+        "美区项目达人", "法区项目达人", "英国项目达人",
+        "印尼项目达人", "德国项目达人", "日本项目达人", "越南项目达人",
     ]
-    return pd.DataFrame(sample, columns=CREATOR_COLUMNS)
+    wb = Workbook()
+    # Workbook starts with a "Sheet" — rename to first region.
+    first = wb.active
+    first.title = default_sheets[0]
+    first.append(CREATOR_POOL_SHEET_COLUMNS)
+    first.append([
+        "example_handle", "US", "7000000000000000001", "-", 95, "10K",
+        "游戏类", "Male 80%", "", "https://www.tiktok.com/@example_handle",
+        "", "", "", "", "",
+    ])
+    for region in default_sheets[1:]:
+        ws = wb.create_sheet(region)
+        ws.append(CREATOR_POOL_SHEET_COLUMNS)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(out_path)
+    return out_path

@@ -91,6 +91,19 @@ def creators_assigned_in_window(
     return {row[0] for row in rows}
 
 
+def creators_assigned_to_project(path: Path, project_id: str) -> set[str]:
+    """All creator_ids ever assigned to this project (no time window). Empty if db absent."""
+    if not path.exists() or not project_id:
+        return set()
+    with _connect(path) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT creator_id FROM assignments "
+            "WHERE project_id = ? AND creator_id IS NOT NULL",
+            (project_id,),
+        ).fetchall()
+    return {row[0] for row in rows}
+
+
 def last_assigned_at(path: Path, creator_ids: list[str]) -> dict[str, datetime | None]:
     if not creator_ids or not path.exists():
         return {cid: None for cid in creator_ids}

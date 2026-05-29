@@ -66,3 +66,35 @@ def test_record_with_nullable_project_id_and_creator(tmp_path):
     history.init_db(db)
     _record(db, "X", datetime.now())  # no project_id, no creator_id
     assert history.same_name_count_in_window(db, "X", 7) == 1
+
+
+def test_creators_assigned_to_project_no_db(tmp_path):
+    assert history.creators_assigned_to_project(tmp_path / "no.sqlite", "p1") == set()
+
+
+def test_creators_assigned_to_project_empty_id(tmp_path):
+    db = tmp_path / "h.sqlite"
+    history.init_db(db)
+    assert history.creators_assigned_to_project(db, "") == set()
+
+
+def test_creators_assigned_to_project_returns_distinct_ids(tmp_path):
+    db = tmp_path / "h.sqlite"
+    history.init_db(db)
+    now = datetime.now()
+    _record(db, "X", now, project_id="p1", creator_id="c1")
+    _record(db, "X", now, project_id="p1", creator_id="c2")
+    _record(db, "X", now, project_id="p1", creator_id="c1")   # dup
+    _record(db, "X", now, project_id="p2", creator_id="c3")   # other project
+    _record(db, "X", now, project_id="p1", creator_id=None)   # null creator
+    got = history.creators_assigned_to_project(db, "p1")
+    assert got == {"c1", "c2"}
+
+
+def test_creators_assigned_to_project_ignores_time(tmp_path):
+    """Unlike _in_window, this helper has no time cutoff — covers historical invites."""
+    db = tmp_path / "h.sqlite"
+    history.init_db(db)
+    very_old = datetime(2020, 1, 1)
+    _record(db, "X", very_old, project_id="p1", creator_id="ancient")
+    assert "ancient" in history.creators_assigned_to_project(db, "p1")

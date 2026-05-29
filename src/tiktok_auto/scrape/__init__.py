@@ -1,5 +1,5 @@
 from .accept import AcceptError, match_cooperation_rows, process_decisions
-from .invite import InviteError, process_invites, record_invite_history
+from .invite import InviteError, process_invites
 from .recon import ScrapeError, scrape_pending
 
 __all__ = [
@@ -9,6 +9,5 @@ __all__ = [
     "match_cooperation_rows",
     "process_decisions",
     "process_invites",
-    "record_invite_history",
     "scrape_pending",
 ]

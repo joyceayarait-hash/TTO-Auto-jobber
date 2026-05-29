@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from .. import paths
-from ..config import ConfigError
+from ..config import require_str as _require_str
 from ..models import AcceptResult, ReviewedOrder
 from .browser import headed_chromium
 from .extract import extract_from_html
@@ -26,19 +26,6 @@ _REGION_QUERY_RE = re.compile(r"[?&]region=([a-zA-Z0-9_-]+)")
 
 def _noop(*_a, **_k) -> None:
     pass
-
-
-def _require_str(cfg: dict, *path: str) -> str:
-    cur: object = cfg
-    for key in path:
-        if not isinstance(cur, dict) or key not in cur:
-            raise ConfigError(f"runtime.yaml missing required setting: {'.'.join(path)}")
-        cur = cur[key]
-    if not isinstance(cur, str) or not cur.strip():
-        raise ConfigError(
-            f"runtime.yaml setting {'.'.join(path)} is empty — fill it before running."
-        )
-    return cur
 
 
 def match_cooperation_rows(
@@ -272,7 +259,7 @@ def _read_cooperation_rows(page, limit: int) -> list[dict]:
     rows = [r for r in rows if r.locator("td.byted-Table-Cell").count() > 0]
     rows = rows[:limit]
     page_url = page.url or ""
-    fallback_region = _parse_region(page_url)
+    page_region = _parse_region(page_url)
     out: list[dict] = []
     for r in rows:
         cells = r.locator("td.byted-Table-Cell").all()
@@ -283,11 +270,14 @@ def _read_cooperation_rows(page, limit: int) -> list[dict]:
         project_id = m.group(0) if m else ""
         project_name = _PROJECT_ID_RE.sub("", first_text).strip()
         update_time = (cells[7].text_content() or "").strip() if len(cells) > 7 else ""
+        # Page URL's region applies to the whole tab in single-region installs
+        # (the common case). Skip per-row anchor scan when the URL already has one.
+        region = page_region or _extract_region_from_row(r)
         out.append({
             "project_name": project_name,
             "project_id": project_id,
             "update_time": update_time,
-            "region": _extract_region_from_row(r) or fallback_region,
+            "region": region,
         })
     return out
 

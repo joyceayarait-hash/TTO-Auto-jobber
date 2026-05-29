@@ -17,7 +17,6 @@ from .scrape import (
     ScrapeError,
     process_decisions,
     process_invites,
-    record_invite_history,
     scrape_pending,
 )
 
@@ -408,30 +407,29 @@ def invite_cmd(collection_xlsx: Path | None, confirm: bool) -> None:
     except (EOFError, KeyboardInterrupt) as exc:
         raise click.Abort() from exc
 
+    # process_invites writes history per-invite, so a mid-batch crash doesn't
+    # leave already-sent invites unrecorded. Even if it raises here, the report
+    # below will still reflect whatever partial state was reached.
     try:
-        plans = process_invites(
-            plans,
-            cfg,
-            on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
-            on_login_ready=_wait_for_login_via_stdin,
-            on_manual_step=_wait_for_manual_step,
-        )
-    except (ConfigError, InviteError) as e:
-        raise click.ClickException(str(e)) from e
+        try:
+            plans = process_invites(
+                plans,
+                cfg,
+                history_db=history_db,
+                on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+                on_login_ready=_wait_for_login_via_stdin,
+                on_manual_step=_wait_for_manual_step,
+            )
+        except (ConfigError, InviteError) as e:
+            raise click.ClickException(str(e)) from e
+    finally:
+        io_excel.write_invite_report(plans, report_path)
 
-    # Re-write report with execution statuses
-    io_excel.write_invite_report(plans, report_path)
-
-    # Persist successful invites to history
-    written = record_invite_history(plans, history_db)
-
-    # Status summary
     counts: dict[str, int] = {}
     for p in plans:
         for s in p.creator_status.values():
             counts[s] = counts.get(s, 0) + 1
     console.print(f"\n[green]Done. Report: {report_path}[/green]")
-    console.print(f"[green]History rows written: {written}[/green]")
     if counts:
         console.print(
             "[cyan]Status counts: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "[/cyan]"
@@ -465,7 +463,7 @@ def init_db_cmd() -> None:
 
 @cli.command("init-creators-template")
 def init_creators_template_cmd() -> None:
-    """Write a starter creators.xlsx with the expected columns and two sample rows."""
+    """Write a starter creators.xlsx with the per-region sheet layout M4 expects."""
     cfg = _load_cfg()
     target = paths.resolve_from_root(cfg["paths"]["creators_db"])
     if target.exists():
@@ -473,10 +471,12 @@ def init_creators_template_cmd() -> None:
             f"Refusing to overwrite existing creator workbook at {target}. "
             "Delete it first if you really want to regenerate."
         )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    df = io_excel.creators_template_dataframe()
-    df.to_excel(target, index=False, engine="openpyxl")
+    io_excel.write_creators_template_workbook(target)
     console.print(f"[green]Wrote creator template to {target}[/green]")
+    console.print(
+        "[cyan]Open it and fill rows under the relevant region sheet "
+        "(达人名称 / User_id / 信用分 / 粉丝数 / 达人垂类 are the columns the tool uses).[/cyan]"
+    )
 
 
 if __name__ == "__main__":

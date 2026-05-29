@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .. import paths
-from ..config import ConfigError
+from ..config import require_str as _require_str
 from .browser import headed_chromium
 from .enrich import enrich_orders
 from .extract import extract_from_html
@@ -28,19 +28,6 @@ _PENDING_ROW_CELL_KEYS = (
     "time_remaining",
     "action",
 )
-
-
-def _require_str(cfg: dict, *path: str) -> str:
-    cur: object = cfg
-    for key in path:
-        if not isinstance(cur, dict) or key not in cur:
-            raise ConfigError(f"runtime.yaml missing required setting: {'.'.join(path)}")
-        cur = cur[key]
-    if not isinstance(cur, str) or not cur.strip():
-        raise ConfigError(
-            f"runtime.yaml setting {'.'.join(path)} is empty — fill it before running."
-        )
-    return cur
 
 
 def _noop(*_args, **_kwargs) -> None:
