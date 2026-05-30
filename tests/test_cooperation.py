@@ -3,12 +3,37 @@ from __future__ import annotations
 import pytest
 
 from tiktok_auto.scrape.cooperation import (
+    _PROJECT_ID_RE,
     _has_remaining_with_no_invites,
     _parse_region,
     filter_fresh_accept_candidates,
     match_exact,
     match_with_ai,
 )
+
+# ---------- _PROJECT_ID_RE ----------
+
+@pytest.mark.parametrize("text,expected", [
+    # Glued to letters (Playwright text_content() drops separators)
+    ("Heiress7579191084698451981", "7579191084698451981"),
+    ("Block Crush!7579191084698451981", "7579191084698451981"),
+    # Separated by pipe or whitespace
+    ("Heiress | 7579191084698451981", "7579191084698451981"),
+    ("Heiress 7579191084698451981", "7579191084698451981"),
+    # No ID
+    ("just text no number", None),
+    # 10 digits too short, 25 digits too long — should NOT match
+    ("phone 1234567890", None),
+    ("blob 12345678901234567890123456", None),
+    # Exactly 12 digits — min boundary
+    ("foo 123456789012 bar", "123456789012"),
+    # Embedded in a longer numeric blob (not isolated) — must NOT match
+    ("999999999999999999999", None),  # 21 digits = too long, no inner match
+])
+def test_project_id_regex(text, expected):
+    m = _PROJECT_ID_RE.search(text)
+    assert (m.group(0) if m else None) == expected
+
 
 # ---------- _has_remaining_with_no_invites ----------
 
