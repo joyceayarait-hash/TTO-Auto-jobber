@@ -238,7 +238,8 @@ def capture_cooperation(
     page.wait_for_timeout(1500)
 
     on_progress(f"  Scanning cooperation tab (all pages) for {len(accepted)} accepts…")
-    all_coop = cooperation.scrape_all_rows(page, on_progress)
+    target_names = {r.reviewed.project_name for r in accepted}
+    all_coop = cooperation.scrape_all_rows(page, on_progress, target_names=target_names)
     on_progress(f"  Captured {len(all_coop)} unique cooperation rows total.")
 
     region_tag = (accepted[0].reviewed.raw.get("region") or "unknown")
@@ -399,6 +400,13 @@ def _find_row_by_name(rows: list, name: str):
 
 
 def _sort_cooperation_by_update_desc(page, on_progress: ProgressCb) -> None:
+    """
+    Click the 更新时间 sort trigger until the down-arrow indicator is active.
+    byted has a 3-state cycle (neutral → asc → desc → neutral). Old code
+    assumed neutral start and clicked twice, but the user's session may
+    persist asc/desc state from earlier — leading us to land on asc by
+    accident. Now we click up to 3 times and verify Down_active in DOM.
+    """
     sort_header = page.locator(
         "th:has(span.byted-Table-HeadCellContentTitle:has-text('更新时间'))"
     ).first
@@ -409,12 +417,20 @@ def _sort_cooperation_by_update_desc(page, on_progress: ProgressCb) -> None:
     if button.count() == 0:
         on_progress("WARN: sort trigger button not found in 更新时间 header.")
         return
-    # byted standard cycle: neutral -> asc -> desc. Click twice from neutral.
-    button.click()
-    page.wait_for_timeout(500)
-    button.click()
-    page.wait_for_timeout(500)
-    on_progress("Sorted cooperation rows by 更新时间 desc.")
+
+    for attempt in range(1, 4):
+        if _is_sort_desc_active(sort_header):
+            on_progress(f"Sorted cooperation by 更新时间 desc (after {attempt - 1} click).")
+            return
+        button.click()
+        page.wait_for_timeout(600)
+    on_progress("WARN: tried 3 sort clicks but could not verify desc state.")
+
+
+def _is_sort_desc_active(sort_header) -> bool:
+    """down-arrow icon gets class 'byted-TableQueryTrigger-Down_active' when desc."""
+    down_active = sort_header.locator(".byted-TableQueryTrigger-Down_active")
+    return down_active.count() > 0
 
 
 def _read_cooperation_rows(page, limit: int) -> list[dict]:

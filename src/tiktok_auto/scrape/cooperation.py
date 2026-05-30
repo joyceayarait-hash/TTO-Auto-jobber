@@ -26,7 +26,11 @@ from pathlib import Path
 
 ProgressCb = Callable[[str], None]
 
-_PROJECT_ID_RE = re.compile(r"\b\d{12,20}\b")
+# Match 12-20 digit project IDs even when glued to letters (e.g.
+# 'Heiress7579191084698451981' from Playwright text_content() which omits
+# inter-element separators). Lookbehind/lookahead ensure we don't match a
+# substring of a longer numeric token.
+_PROJECT_ID_RE = re.compile(r"(?<!\d)\d{12,20}(?!\d)")
 _REGION_QUERY_RE = re.compile(r"[?&]region=([a-zA-Z0-9_-]+)")
 
 # Pagination safety cap — TikTok One pages are typically 20 rows; 50 pages
@@ -36,27 +40,57 @@ _MAX_PAGES = 50
 
 # ---------- pagination + extraction ----------
 
-def scrape_all_rows(page, on_progress: ProgressCb) -> list[dict]:
+def scrape_all_rows(
+    page,
+    on_progress: ProgressCb,
+    target_names: set[str] | None = None,
+) -> list[dict]:
     """
-    Walk every page of the cooperation tab. Returns one dict per unique row:
+    Walk pages of the cooperation tab. Returns one dict per unique row:
       {project_name, project_id, region, cells (all cell texts), page_index}
 
-    Stops when: a page returns no new project_ids, OR the pager 'next' is
-    disabled, OR safety cap reached.
+    Early-stop conditions (whichever comes first):
+      - All `target_names` matched by exact project_name (best case: page 1)
+      - 2 consecutive pages with zero new project_ids
+      - Pager 'next' button disabled (last page)
+      - _MAX_PAGES safety cap
 
     If page 1 has rows but zero project IDs extracted, dumps the raw page
     HTML to data/.devtools-snapshots/ so we can diagnose the layout mismatch.
     """
     page_url = page.url or ""
     default_region = _parse_region(page_url)
+    targets = {t.strip() for t in (target_names or set()) if t and t.strip()}
+
+    # Wait for the first data row to actually render before starting. After
+    # page.goto + tab-click + sort-click, the table is loading async and a
+    # premature read returns 0 rows.
+    try:
+        page.wait_for_selector(
+            "tr.byted-Table-Row td.byted-Table-Cell", timeout=6000,
+        )
+    except Exception:
+        on_progress(
+            "    no data rows after 6s wait — cooperation may be empty for this region."
+        )
 
     out: list[dict] = []
     seen_ids: set[str] = set()
+    seen_names: set[str] = set()
+    prev_first_text = ""
+    consecutive_empty_pages = 0
     for page_idx in range(1, _MAX_PAGES + 1):
-        page.wait_for_timeout(400)  # let table render after pager click
+        # Wait for the first row's first-cell text to change (= new page loaded).
+        if page_idx == 1:
+            page.wait_for_timeout(400)  # small settle; wait_for_selector above did the heavy lift
+        else:
+            _wait_for_first_row_text_change(page, prev_first_text)
+
         page_rows = _read_visible_rows(page, default_region, page_idx)
         new_in_page = 0
         for r in page_rows:
+            if r["project_name"]:
+                seen_names.add(r["project_name"].strip())
             if not r["project_id"]:
                 continue
             if r["project_id"] in seen_ids:
@@ -68,17 +102,63 @@ def scrape_all_rows(page, on_progress: ProgressCb) -> list[dict]:
             f"    cooperation page {page_idx}: "
             f"{len(page_rows)} rows visible, {new_in_page} new IDs"
         )
-        # Suspicious: rows present but no IDs extracted → dump HTML for diagnosis.
         if page_idx == 1 and len(page_rows) > 0 and new_in_page == 0:
             snap = _dump_diagnostic_snapshot(page, default_region or "unknown", "no-ids")
-            on_progress(f"    SUSPICIOUS: 0 IDs from {len(page_rows)} rows. HTML dumped to {snap}")
-        if new_in_page == 0 and page_idx > 1:
-            on_progress(f"    no new rows on page {page_idx}; stopping pagination.")
+            on_progress(
+                f"    SUSPICIOUS: 0 IDs from {len(page_rows)} rows. HTML dumped to {snap}"
+            )
+
+        # Early-stop: if all target_names matched by exact name, don't keep
+        # paginating through dozens of pages of old projects.
+        if targets and targets.issubset(seen_names):
+            on_progress(
+                f"    All {len(targets)} target name(s) found by page {page_idx}; stopping early."
+            )
             break
+
+        # Stop after 2 consecutive empty pages (allow one transient blank).
+        if new_in_page == 0:
+            consecutive_empty_pages += 1
+            if consecutive_empty_pages >= 2 and page_idx > 1:
+                on_progress(
+                    f"    {consecutive_empty_pages} consecutive empty pages; stopping."
+                )
+                break
+        else:
+            consecutive_empty_pages = 0
+
+        # Capture first row text before clicking, so next iteration's wait
+        # can detect the page change.
+        prev_first_text = page_rows[0]["cells"][0] if page_rows and page_rows[0]["cells"] else ""
+
         if not _click_next_page(page, on_progress):
             on_progress(f"    no enabled next button after page {page_idx}; done.")
             break
     return out
+
+
+def _wait_for_first_row_text_change(page, prev_first_text: str, timeout_ms: int = 3000) -> None:
+    """
+    Wait up to `timeout_ms` for the first data row's first-cell text to differ
+    from `prev_first_text`. Falls back to a static 1500ms sleep on timeout.
+    """
+    if not prev_first_text:
+        page.wait_for_timeout(800)
+        return
+    js = (
+        "(prev) => {"
+        "  const rows = document.querySelectorAll('tr.byted-Table-Row');"
+        "  for (const r of rows) {"
+        "    const cell = r.querySelector('td.byted-Table-Cell');"
+        "    if (cell && (cell.textContent || '').trim() !== prev) return true;"
+        "  }"
+        "  return false;"
+        "}"
+    )
+    try:
+        page.wait_for_function(js, arg=prev_first_text, timeout=timeout_ms)
+    except Exception:
+        page.wait_for_timeout(1500)
 
 
 def _dump_diagnostic_snapshot(page, region_hint: str, tag: str) -> Path:
@@ -115,6 +195,9 @@ def dump_coop_rows_snapshot(rows: list[dict], tag: str) -> Path | None:
     return out
 
 
+_NAME_TRAILING_SEPARATORS = " \t\n|·•・/-"
+
+
 def _read_visible_rows(page, default_region: str, page_idx: int) -> list[dict]:
     rows = page.locator("tr.byted-Table-Row").all()
     rows = [r for r in rows if r.locator("td.byted-Table-Cell").count() > 0]
@@ -124,8 +207,14 @@ def _read_visible_rows(page, default_region: str, page_idx: int) -> list[dict]:
         cell_texts = [(c.text_content() or "").strip() for c in cells]
         first_text = cell_texts[0] if cell_texts else ""
         m = _PROJECT_ID_RE.search(first_text)
-        project_id = m.group(0) if m else ""
-        project_name = _PROJECT_ID_RE.sub("", first_text).strip()
+        if m:
+            project_id = m.group(0)
+            # Project name = everything before the ID; strip trailing pipes /
+            # bullets / hyphens that the cell layout uses as separators.
+            project_name = first_text[: m.start()].strip(_NAME_TRAILING_SEPARATORS).strip()
+        else:
+            project_id = ""
+            project_name = first_text.strip()
         region = _extract_region_from_row(r) or default_region
         out.append({
             "project_name": project_name,
