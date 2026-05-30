@@ -131,11 +131,20 @@ def append_to_collection(results: list[AcceptResult], out_path: Path) -> Path:
     new_df = pd.DataFrame(rows, columns=COLLECTION_COLUMNS)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists():
-        existing = pd.read_excel(out_path, engine="openpyxl")
+        existing = pd.read_excel(out_path, engine="openpyxl", dtype={"项目ID": str})
         combined = pd.concat([existing, new_df], ignore_index=True)
         combined = combined.reindex(columns=COLLECTION_COLUMNS)
     else:
         combined = new_df
+    # Dedup by 项目ID: keep the LAST occurrence (newest data wins). Stops
+    # repeated process / recover-cooperation runs from piling up duplicates.
+    combined["项目ID"] = combined["项目ID"].astype(str).str.strip()
+    has_id = combined["项目ID"].astype(bool) & (combined["项目ID"] != "nan")
+    deduped = pd.concat([
+        combined[has_id].drop_duplicates(subset=["项目ID"], keep="last"),
+        combined[~has_id],
+    ], ignore_index=True)
+    combined = deduped.reindex(columns=COLLECTION_COLUMNS)
     with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
         combined.to_excel(writer, sheet_name="accepted", index=False)
         ws = writer.sheets["accepted"]

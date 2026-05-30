@@ -89,3 +89,52 @@ def test_append_to_collection_columns_match_template(tmp_path):
     io_excel.append_to_collection([r], out)
     df = pd.read_excel(out, engine="openpyxl")
     assert list(df.columns) == io_excel.COLLECTION_COLUMNS
+
+
+def test_append_to_collection_dedupes_by_project_id(tmp_path):
+    """Re-running process or recover with the same project shouldn't pile up duplicates."""
+    out = tmp_path / "x.xlsx"
+    base = AcceptResult(
+        reviewed=ReviewedOrder(project_name="P1", brand="B1", decision="accept"),
+        status="matched",
+        accepted_at=datetime(2026, 5, 28, 10, 0, 0),
+        project_id="7000000000000000001",
+        labels={"项目国家/地区": "美国"},
+    )
+    io_excel.append_to_collection([base], out)
+    # Write the SAME project again with different labels (e.g. fuller second pass)
+    second = AcceptResult(
+        reviewed=ReviewedOrder(project_name="P1", brand="B1", decision="accept"),
+        status="matched",
+        accepted_at=datetime(2026, 5, 28, 11, 0, 0),
+        project_id="7000000000000000001",
+        labels={"项目国家/地区": "美国", "联系人电子邮件": "fuller@x.com"},
+    )
+    io_excel.append_to_collection([second], out)
+
+    df = pd.read_excel(out, engine="openpyxl", dtype={"项目ID": str})
+    # Only ONE row for project_id 7000000000000000001 — the newer one
+    p1_rows = df[df["项目ID"] == "7000000000000000001"]
+    assert len(p1_rows) == 1
+    assert p1_rows.iloc[0]["联系人电子邮件"] == "fuller@x.com"
+
+
+def test_append_to_collection_preserves_rows_without_project_id(tmp_path):
+    """Rows with empty project_id (e.g. unmatched-but-stored) should not collide."""
+    out = tmp_path / "x.xlsx"
+    r1 = AcceptResult(
+        reviewed=ReviewedOrder(project_name="No-ID-A", brand="X", decision="accept"),
+        status="unmatched",
+        accepted_at=datetime.now(),
+        project_id="",
+    )
+    r2 = AcceptResult(
+        reviewed=ReviewedOrder(project_name="No-ID-B", brand="Y", decision="accept"),
+        status="unmatched",
+        accepted_at=datetime.now(),
+        project_id="",
+    )
+    io_excel.append_to_collection([r1, r2], out)
+    df = pd.read_excel(out, engine="openpyxl")
+    # Both kept (dedup must not collapse empty-ID rows together)
+    assert len(df) == 2
