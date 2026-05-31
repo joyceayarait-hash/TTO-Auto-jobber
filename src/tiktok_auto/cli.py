@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import traceback
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +35,56 @@ def _load_cfg() -> dict:
         raise click.ClickException(str(e)) from e
 
 
+def _start_run_log(command: str) -> Path:
+    """
+    Create a timestamped log file for this CLI run. Installs sys.excepthook
+    so any unhandled exception (Playwright crash, Python KeyError, etc.) is
+    written to the log BEFORE the process exits — guaranteeing post-mortem
+    evidence even if the console window gets wiped by the run.bat menu loop.
+    """
+    log_dir = paths.data_path("logs")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    log_path = log_dir / f"{stamp}-{command}.log"
+    log_path.write_text(
+        f"# {command} run started at {datetime.now().isoformat()}\n",
+        encoding="utf-8",
+    )
+
+    prev_hook = sys.excepthook
+
+    def _crash_hook(exctype, value, tb):
+        try:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(
+                    f"\n--- UNHANDLED EXCEPTION at "
+                    f"{datetime.now().isoformat()} ---\n"
+                )
+                f.write("".join(traceback.format_exception(exctype, value, tb)))
+                f.write("--- END ---\n")
+        except Exception:
+            pass
+        prev_hook(exctype, value, tb)
+
+    sys.excepthook = _crash_hook
+    return log_path
+
+
+def _make_logged_progress(log_path: Path):
+    """
+    Tee on_progress: print to console (cyan) AND append to the run log file.
+    Each line is timestamped + flushed immediately — survives crashes.
+    """
+    def fn(msg: str) -> None:
+        console.print(f"[cyan]{msg}[/cyan]")
+        try:
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(f"{datetime.now().strftime('%H:%M:%S')} | {msg}\n")
+        except Exception:
+            pass
+    return fn
+
+
 @click.group()
 @click.version_option()
 def cli() -> None:
@@ -60,18 +112,21 @@ def _wait_for_login_via_stdin() -> None:
 )
 def scrape(limit: int | None, skip_llm: bool) -> None:
     """[M1] Open headed Chromium, wait for login, then scrape pending tab to JSON."""
+    log_path = _start_run_log("scrape")
+    console.print(f"[dim]Log: {log_path}[/dim]")
     cfg = _load_cfg()
     try:
         out = scrape_pending(
             cfg,
             limit=limit,
-            on_progress=lambda msg: console.print(f"[cyan]{msg}[/cyan]"),
+            on_progress=_make_logged_progress(log_path),
             on_login_ready=_wait_for_login_via_stdin,
             skip_enrich=skip_llm,
         )
     except (ConfigError, ScrapeError) as e:
         raise click.ClickException(str(e)) from e
     console.print(f"[green]Wrote {out}[/green]")
+    console.print(f"[dim]Full log: {log_path}[/dim]")
 
 
 @cli.command("make-review")
@@ -147,6 +202,8 @@ def _wait_for_manual_step(prompt: str) -> None:
 )
 def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
     """[M3] Execute review decisions: accept rows marked Y, reject rows marked N."""
+    log_path = _start_run_log("process")
+    console.print(f"[dim]Log: {log_path}[/dim]")
     cfg = _load_cfg()
 
     reviewed = io_excel.read_review_sheet(reviewed_xlsx)
@@ -202,7 +259,7 @@ def process_cmd(reviewed_xlsx: Path, confirm: bool) -> None:
         results = process_decisions(
             reviewed,
             cfg,
-            on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+            on_progress=_make_logged_progress(log_path),
             on_login_ready=_wait_for_login_via_stdin,
             on_manual_step=_wait_for_manual_step,
             labels_by_name=labels_by_name,
@@ -357,6 +414,8 @@ def recover_cooperation_cmd(reviewed_xlsx: Path, orders_json: Path | None) -> No
     accept again. Use this when `process --confirm` succeeded at accepting but
     failed to match (status=unmatched) in the cooperation tab.
     """
+    log_path = _start_run_log("recover-cooperation")
+    console.print(f"[dim]Log: {log_path}[/dim]")
     cfg = _load_cfg()
 
     reviewed = io_excel.read_review_sheet(reviewed_xlsx)
@@ -427,7 +486,7 @@ def recover_cooperation_cmd(reviewed_xlsx: Path, orders_json: Path | None) -> No
             try:
                 capture_cooperation(
                     page, region_results, cfg,
-                    on_progress=lambda m: console.print(f"[cyan]{m}[/cyan]"),
+                    on_progress=_make_logged_progress(log_path),
                     on_manual_step=_wait_for_manual_step,
                     labels_by_name=labels_by_name,
                 )
@@ -468,6 +527,7 @@ def recover_cooperation_cmd(reviewed_xlsx: Path, orders_json: Path | None) -> No
         "\n[green]Recovery summary:[/green] "
         + ", ".join(f"{k}={v}" for k, v in counts.items())
     )
+    console.print(f"[dim]Full log: {log_path}[/dim]")
     if matched:
         console.print(f"[green]Collection updated: {month_xlsx}[/green]")
     else:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -70,6 +71,86 @@ def _save_debug_snapshot(page, label: str) -> Path:
         html = f"<!-- could not capture page content: {exc} -->"
     out.write_text(html, encoding="utf-8")
     return out
+
+
+# ---------- network-tolerance helpers ----------
+
+def _wait_for_load_settled(page, on_progress: ProgressCb, timeout_ms: int = 20000) -> None:
+    """
+    Wait for the page to finish initial load + initial data XHRs.
+    Falls back to a static sleep if networkidle never fires (some SPA
+    pages keep polling / long-poll connections open).
+    """
+    try:
+        page.wait_for_load_state("networkidle", timeout=timeout_ms)
+    except Exception:
+        on_progress(
+            f"    (networkidle didn't fire within {timeout_ms // 1000}s; "
+            "falling back to 3s sleep — page may keep polling)"
+        )
+        page.wait_for_timeout(3000)
+
+
+def _detect_empty_state(page) -> bool:
+    """
+    Return True if the page shows a byted 'empty' state element (= no
+    pending projects today in this region). Distinguishes legitimate
+    '0 待回复' from 'still loading / network slow'.
+    """
+    try:
+        empty = page.locator(".byted-Table-Empty, .byted-empty").first
+        if empty.count() > 0 and empty.is_visible(timeout=500):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _wait_for_first_data_row(page, timeout_ms: int = 30000) -> bool:
+    """
+    Wait until at least ONE tr.byted-Table-Row has a real td.byted-Table-Cell
+    child (= data row, not skeleton). Returns True if found, False on timeout.
+
+    byted often renders empty <tr> skeletons before XHR data arrives —
+    a plain wait_for_selector('tr.byted-Table-Row') would return early
+    and we'd see 0 data rows.
+    """
+    try:
+        page.wait_for_function(
+            "() => { const rows = document.querySelectorAll('tr.byted-Table-Row'); "
+            "for (const r of rows) { "
+            "  if (r.querySelector('td.byted-Table-Cell')) return true; "
+            "} return false; }",
+            timeout=timeout_ms,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _wait_for_row_count_stable(
+    page, settle_seconds: float = 2.0, max_seconds: float = 10.0,
+) -> int:
+    """
+    Poll tr.byted-Table-Row count every 500ms. Return when count hasn't
+    changed for `settle_seconds`, or after `max_seconds` total. Returns
+    the final count.
+
+    Without this, reading rows mid-render can miss lazy-loaded ones at
+    the bottom (last run: US showed 17 in browser but code saw 16).
+    """
+    deadline = time.time() + max_seconds
+    last_count = page.locator("tr.byted-Table-Row").count()
+    last_change = time.time()
+    while time.time() < deadline:
+        page.wait_for_timeout(500)
+        cur = page.locator("tr.byted-Table-Row").count()
+        if cur != last_count:
+            last_count = cur
+            last_change = time.time()
+        elif time.time() - last_change >= settle_seconds:
+            return cur
+    return last_count
 
 
 _DESCRIPTION_LOADED_JS = """
@@ -191,20 +272,39 @@ def scrape_pending(
             if region_idx > 1:
                 # Login persists across regions in the same browser session.
                 page.goto(region_url)
+
+            # Network-tolerance: wait for initial load + data XHRs to settle
+            # before assuming "no rows". Slow networks need this.
+            _wait_for_load_settled(page, on_progress, timeout_ms=20000)
             on_progress(f"Current URL: {page.url}")
 
-            try:
-                page.wait_for_selector("tr.byted-Table-Row", timeout=15000)
-            except Exception:
+            # Legitimate empty: byted shows .byted-Table-Empty / .byted-empty
+            # element when 0 待回复. Skip cleanly, don't treat as error.
+            if _detect_empty_state(page):
+                on_progress(
+                    f"  Region {region_display}: 0 待回复 today "
+                    f"(empty-state element visible). Nothing to scrape."
+                )
+                continue
+
+            # Wait for at least one ROW WITH DATA (not skeleton). 30s tolerates
+            # slow networks. If still nothing, snapshot + skip just this region.
+            if not _wait_for_first_data_row(page, timeout_ms=30000):
                 snapshot_path = _save_debug_snapshot(
                     page, f"no-rows-{region_slug}"
                 )
                 on_progress(
-                    f"Region {region_display}: no project rows within 15s. "
+                    f"Region {region_display}: no data rows within 30s. "
                     f"Saved HTML snapshot to {snapshot_path}. Skipping this region."
                 )
-                # Don't abort the whole scrape — other regions might still work.
                 continue
+
+            # Wait for row count to stop changing (avoid lazy-render miss like
+            # US 17→16). Best-effort: returns stable count or last seen on timeout.
+            stable_count = _wait_for_row_count_stable(
+                page, settle_seconds=2.0, max_seconds=10.0,
+            )
+            on_progress(f"  Region {region_display}: row count stabilized at {stable_count}.")
 
             all_rows = page.locator("tr.byted-Table-Row").all()
             rows = [r for r in all_rows if r.locator("td.byted-Table-Cell").count() > 0]
