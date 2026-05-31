@@ -252,11 +252,41 @@ def capture_cooperation(
     else:
         on_progress(f"  {len(candidates)} candidate rows after heuristic filter.")
 
-    # Layer 1: exact name match
+    # Layer 1a: exact name match on heuristic-filtered candidates
     accepted_names = [r.reviewed.project_name for r in accepted]
     exact_pairings = cooperation.match_exact(accepted_names, candidates)
     matched_count = sum(1 for v in exact_pairings.values() if v is not None)
-    on_progress(f"  Exact-name match: {matched_count}/{len(accepted)}.")
+    on_progress(f"  Exact-name match (filtered): {matched_count}/{len(accepted)}.")
+
+    # Layer 1b: for targets still unmatched, fall back to FULL scanned rows.
+    # The heuristic filter targets "fresh accepts with 0 invites", but the
+    # user accepted these projects so we want them regardless — they may
+    # just have existing invites or be older listings of same project.
+    unmatched_after_1a = [ai for ai, ci in exact_pairings.items() if ci is None]
+    if unmatched_after_1a and all_coop and all_coop is not candidates:
+        used_pids = {
+            candidates[ci].get("project_id")
+            for ci in exact_pairings.values()
+            if ci is not None
+        }
+        recovered = 0
+        for ai in unmatched_after_1a:
+            name = accepted_names[ai].strip()
+            for coop_row in all_coop:
+                if coop_row.get("project_id") in used_pids:
+                    continue
+                if coop_row.get("project_name", "").strip() == name:
+                    candidates.append(coop_row)
+                    exact_pairings[ai] = len(candidates) - 1
+                    used_pids.add(coop_row.get("project_id"))
+                    recovered += 1
+                    on_progress(
+                        f"    fallback matched {name!r} in full scan "
+                        f"(heuristic excluded — likely has existing invites)"
+                    )
+                    break
+        if recovered:
+            on_progress(f"  Exact-name match (full-scan fallback): +{recovered}.")
 
     # Layer 2: AI for the leftovers
     leftover_indices = [ai for ai, ci in exact_pairings.items() if ci is None]
@@ -304,6 +334,7 @@ def capture_cooperation(
                 f"  DEBUG: 0 matches in this region. Coop rows dumped to {snap} "
                 f"— paste it back for diagnosis."
             )
+    matched_for_url: list[tuple[int, dict]] = []  # filled by loop below
     for ai, ci in final_pairings.items():
         result = accepted[ai]
         if ci is None:
@@ -325,6 +356,519 @@ def capture_cooperation(
             f"  Matched '{result.reviewed.project_name}' -> "
             f"ID {result.project_id} (labels: {len(result.labels)})"
         )
+        matched_for_url.append((ai, coop))
+
+    # Capture REAL detail-page URLs — independently per project.
+    #
+    # Each project does its OWN cooperation reset + walk-pages-by-name +
+    # click + capture. Slower (~10s per project = ~2.5min for 14) but
+    # bulletproof: per-project failures don't propagate; cooperation tab
+    # state shifts between scan and capture (other users updating projects)
+    # don't matter because we search by NAME (stable) not by page_index.
+    if matched_for_url:
+        on_progress(
+            f"  Capturing real URLs for {len(matched_for_url)} project(s) "
+            f"(one independent navigation per project)…"
+        )
+        cooperation_url = _strip_pagination_params(page.url)
+        url_ok = 0
+        for ai, _coop in matched_for_url:
+            result = accepted[ai]
+            name = result.reviewed.project_name
+            url = _harvest_one_project_url(
+                page,
+                project_name=name,
+                cooperation_url=cooperation_url,
+                on_progress=on_progress,
+            )
+            result.project_url = url
+            if url:
+                url_ok += 1
+            short_url = url if len(url) < 90 else url[:87] + "..."
+            on_progress(
+                f"    URL {name!r} -> "
+                + (short_url if url else "(not found; M5 falls back to template)")
+            )
+        on_progress(
+            f"  URL capture summary: {url_ok}/{len(matched_for_url)} succeeded."
+        )
+
+
+def _strip_pagination_params(url: str) -> str:
+    """Drop ?page=/?pageSize= from URL if present, keep region + filter."""
+    if not url:
+        return url
+    # Simple strip — keep base url + region + filter, drop other params
+    base, _, query = url.partition("?")
+    if not query:
+        return url
+    kept = []
+    for kv in query.split("&"):
+        k = kv.split("=", 1)[0].lower()
+        if k in ("region", "filter"):
+            kept.append(kv)
+    return base + ("?" + "&".join(kept) if kept else "")
+
+
+def _harvest_one_project_url(
+    page,
+    project_name: str,
+    cooperation_url: str,
+    on_progress: ProgressCb,
+    max_pages: int = 10,
+) -> str:
+    """
+    Fresh, independent capture for ONE project:
+      1. page.goto(cooperation_url) + switch to 合作 tab + sort DESC
+      2. Walk pages 1..max_pages looking for project_name (by row text)
+      3. Click row → wait URL change → return page.url
+
+    NO state shared with previous/next iterations. Slow but bulletproof:
+    every failure is local, doesn't cascade.
+
+    Search uses project NAME (stable across cooperation refresh), not
+    project_id from scan. Page positions can shift between scan and now
+    (other users updating projects) — name is the reliable anchor.
+    """
+    if not project_name or not project_name.strip():
+        return ""
+
+    # Step 1: fresh navigation + tab + sort
+    try:
+        page.goto(cooperation_url, timeout=10000)
+        page.wait_for_load_state("domcontentloaded", timeout=8000)
+    except Exception as e:
+        on_progress(f"    goto cooperation failed: {e}")
+        return ""
+    if not _click_tab(page, "合作", lambda _m: None):
+        on_progress("    couldn't switch to '合作' tab")
+        return ""
+    try:
+        page.wait_for_selector("tr.byted-Table-Row td.byted-Table-Cell", timeout=8000)
+    except Exception:
+        on_progress("    cooperation table didn't render after tab switch")
+        return ""
+    _sort_cooperation_by_update_desc(page, lambda _m: None)
+    page.wait_for_timeout(1200)
+
+    # Step 2: walk pages looking for the name
+    for page_num in range(1, max_pages + 1):
+        # Give rows time to populate (especially lazy bottom rows)
+        try:
+            page.wait_for_function(
+                "() => document.querySelectorAll("
+                "'tr.byted-Table-Row td.byted-Table-Cell').length >= 5",
+                timeout=4000,
+            )
+        except Exception:
+            pass
+        page.wait_for_timeout(1000)
+
+        target = page.locator("tr.byted-Table-Row", has_text=project_name).first
+        try:
+            target.wait_for(state="attached", timeout=3000)
+        except Exception:
+            target = None
+
+        if target is not None and target.count() > 0:
+            # Step 3: click the row, capture URL
+            pre_url = page.url
+            click_candidates = [
+                target.locator("p.byted-typography").first,
+                target.locator("td.byted-Table-Cell").first,
+                target,
+            ]
+            for cand in click_candidates:
+                try:
+                    if cand.count() == 0:
+                        continue
+                    cand.click(timeout=3000)
+                except Exception:
+                    continue
+                try:
+                    page.wait_for_function(
+                        "(prev) => location.href !== prev && "
+                        "location.href.includes('/campaigns/')",
+                        arg=pre_url, timeout=5000,
+                    )
+                    return page.url
+                except Exception:
+                    continue
+            on_progress(
+                f"    found {project_name!r} on page {page_num} but click "
+                f"didn't trigger navigation"
+            )
+            return ""
+
+        # Not on this page — paginate forward
+        if not cooperation._click_next_page(page, lambda _m: None):
+            on_progress(
+                f"    {project_name!r} not found within {page_num} pages "
+                f"(no more pages)"
+            )
+            return ""
+        # Wait for pager to advance — verified by checked-item label
+        try:
+            page.wait_for_function(
+                "(p) => { const a = document.querySelectorAll("
+                "'li.byted-pager-item-checked'); "
+                "return a.length > 0 && a[0].textContent.trim() === p; }",
+                arg=str(page_num + 1),
+                timeout=8000,
+            )
+        except Exception:
+            on_progress(
+                f"    pager didn't advance past page {page_num} for "
+                f"{project_name!r}"
+            )
+            return ""
+
+    on_progress(f"    {project_name!r} not found in first {max_pages} pages")
+    return ""
+
+
+def _capture_urls_single_pass_DEPRECATED(
+    page,
+    cooperation_url: str,
+    target_pids: set[str],
+    on_progress: ProgressCb,
+    max_pages: int = 10,
+) -> dict[str, str]:
+    """
+    Walk cooperation pages ONCE, opportunistically capturing real detail-page
+    URLs for each target project_id via Ctrl+Click → new tab. Returns
+    {project_id: url} for every target we found and captured.
+
+    Why one pass: cooperation tab stays put throughout, so no re-sort and no
+    re-paginate are ever needed. Each target captured in ~1 second via the
+    new-tab open/close cycle.
+
+    Strategy per target row encountered:
+      1. Ctrl+Click → expect new tab popup → read URL → close → keep going.
+      2. If no popup (TikTok ignored modifier): fall through to legacy
+         per-project regular click + go_back, with state-loss tolerance.
+    """
+    captures: dict[str, str] = {}
+    if not target_pids:
+        return captures
+
+    # Reset to cooperation page 1 + DESC sort to start scan from known state
+    try:
+        page.goto(cooperation_url, timeout=10000)
+        page.wait_for_load_state("domcontentloaded", timeout=8000)
+    except Exception as e:
+        on_progress(f"    goto cooperation failed: {e}")
+        return captures
+    if not _click_tab(page, "合作", lambda _m: None):
+        on_progress("    couldn't switch to '合作' tab")
+        return captures
+    try:
+        page.wait_for_selector("tr.byted-Table-Row td.byted-Table-Cell", timeout=8000)
+    except Exception:
+        on_progress("    cooperation table didn't render")
+        return captures
+    _sort_cooperation_by_update_desc(page, lambda _m: None)
+    page.wait_for_timeout(800)
+
+    pending = set(target_pids)
+    for page_idx in range(1, max_pages + 1):
+        # Give all rows on this page time to render (especially lazy bottom rows)
+        try:
+            page.wait_for_function(
+                "() => document.querySelectorAll("
+                "'tr.byted-Table-Row td.byted-Table-Cell').length >= 5",
+                timeout=5000,
+            )
+        except Exception:
+            pass
+        page.wait_for_timeout(800)
+
+        # Find which targets are on this page (read all visible row pids)
+        visible_pids = _read_visible_project_ids(page)
+        targets_here = [pid for pid in pending if pid in visible_pids]
+        on_progress(
+            f"    page {page_idx}: {len(visible_pids)} rows visible, "
+            f"{len(targets_here)} targets here"
+        )
+
+        for pid in targets_here:
+            url = _capture_one_via_new_tab(page, pid, on_progress)
+            if url:
+                captures[pid] = url
+                pending.discard(pid)
+
+        if not pending:
+            on_progress(f"    all {len(captures)} URLs captured by page {page_idx}; stopping.")
+            break
+
+        # Paginate to next page
+        if not cooperation._click_next_page(page, lambda _m: None):
+            on_progress(f"    no more pages after page {page_idx}; {len(pending)} URLs missing.")
+            break
+        # Wait for pager to actually advance (page content changes async)
+        expected_label = str(page_idx + 1)
+        try:
+            page.wait_for_function(
+                "(p) => { const a = document.querySelectorAll("
+                "'li.byted-pager-item-checked'); "
+                "return a.length > 0 && a[0].textContent.trim() === p; }",
+                arg=expected_label,
+                timeout=8000,
+            )
+        except Exception:
+            on_progress(f"    pager didn't advance to {expected_label} in 8s; stopping.")
+            break
+
+    return captures
+
+
+def _read_visible_project_ids(page) -> set[str]:
+    """Pull project_id from the first cell of every visible row."""
+    out: set[str] = set()
+    import re as _re
+    pat = _re.compile(r"(?<!\d)\d{12,20}(?!\d)")
+    rows = page.locator("tr.byted-Table-Row").all()
+    for r in rows:
+        if r.locator("td.byted-Table-Cell").count() == 0:
+            continue
+        text = (r.locator("td.byted-Table-Cell").first.text_content() or "")
+        m = pat.search(text)
+        if m:
+            out.add(m.group(0))
+    return out
+
+
+def _capture_one_via_new_tab(page, project_id: str, on_progress: ProgressCb) -> str:
+    """
+    Ctrl+Click the row containing project_id. If TikTok opens a new tab,
+    read its URL and close it (cooperation tab state preserved).
+
+    If TikTok ignores the modifier and treats it as a regular click,
+    current tab navigates → we read URL → go_back → cooperation state
+    likely lost; caller's outer pagination loop will retry whatever's
+    still pending from page 1.
+    """
+    target = page.locator("tr.byted-Table-Row", has_text=project_id).first
+    if target.count() == 0:
+        return ""
+    pre_url = page.url
+    pre_page_count = len(page.context.pages)
+    click_candidates = [
+        target.locator("p.byted-typography").first,
+        target.locator("td.byted-Table-Cell").first,
+        target,
+    ]
+    for cand in click_candidates:
+        try:
+            if cand.count() == 0:
+                continue
+            try:
+                with page.context.expect_page(timeout=2500) as new_page_info:
+                    cand.click(modifiers=["ControlOrMeta"], timeout=3000)
+                new_page = new_page_info.value
+                try:
+                    new_page.wait_for_load_state("domcontentloaded", timeout=5000)
+                except Exception:
+                    pass
+                url = new_page.url
+                try:
+                    new_page.close()
+                except Exception:
+                    pass
+                return url
+            except Exception:
+                # No new tab opened. Two possibilities:
+                # (a) Ctrl+Click was ignored, click did nothing — try next cand
+                # (b) Ctrl+Click was treated as regular click → current tab
+                #     navigated. Detect that and capture URL anyway.
+                if page.url != pre_url and "/campaigns/" in page.url:
+                    url = page.url
+                    try:
+                        page.go_back(timeout=3000)
+                        page.wait_for_selector(
+                            "tr.byted-Table-Row td.byted-Table-Cell", timeout=5000,
+                        )
+                    except Exception:
+                        pass
+                    return url
+                # Also if a tab was opened but no popup event fired
+                if len(page.context.pages) > pre_page_count:
+                    extra = page.context.pages[-1]
+                    url = extra.url
+                    try:
+                        extra.close()
+                    except Exception:
+                        pass
+                    return url
+                continue
+        except Exception:
+            continue
+    on_progress(f"    Ctrl+Click yielded no URL for {project_id}")
+    return ""
+
+
+def _capture_real_url_for_project_DEPRECATED(
+    page,
+    project_id: str,
+    cooperation_url: str,
+    target_page_idx: int,
+    on_progress: ProgressCb,
+) -> str:
+    """
+    Capture the REAL detail-page URL for one project:
+      1. page.goto(cooperation_url) — clean state
+      2. re-sort by 更新时间 desc (state may not persist across goto)
+      3. paginate to target_page_idx
+      4. click row containing project_id → wait for URL change → return page.url
+
+    Returns the captured URL or '' if any step failed.
+
+    Slower than go_back but reliable: TikTok cooperation pagination is XHR
+    (no URL change), so go_back always returns to page 1, breaking lookups
+    for projects on page 2+.
+    """
+    if not project_id:
+        return ""
+    # ORDER MATTERS:
+    #   1. page.goto — lands on default tab (邀请). If 邀请 has 0 待回复 rows
+    #      (e.g. all already processed today), waiting for a data row HERE
+    #      times out and we never reach the tab switch.
+    #   2. Click 合作 tab (XHR — URL unchanged but content swaps).
+    #   3. NOW wait for cooperation rows — 合作 always has projects.
+    try:
+        page.goto(cooperation_url, timeout=10000)
+        page.wait_for_load_state("domcontentloaded", timeout=8000)
+    except Exception as e:
+        on_progress(f"    could not goto cooperation URL: {e}")
+        return ""
+
+    # Switch to 合作 tab BEFORE waiting for any table content
+    if not _click_tab(page, "合作", lambda _m: None):
+        on_progress(f"    couldn't switch to '合作' tab for {project_id}")
+        return ""
+    try:
+        page.wait_for_selector(
+            "tr.byted-Table-Row td.byted-Table-Cell", timeout=8000,
+        )
+    except Exception as e:
+        on_progress(f"    cooperation table didn't render: {e}")
+        return ""
+    page.wait_for_timeout(500)
+
+    # Re-sort to DESC (sort state doesn't persist across goto)
+    _sort_cooperation_by_update_desc(page, lambda _m: None)
+    page.wait_for_timeout(800)
+
+    # Paginate forward to target page
+    for step in range(max(0, target_page_idx - 1)):
+        if not cooperation._click_next_page(page, lambda _m: None):
+            on_progress(
+                f"    paginate stopped at page {step + 1}, "
+                f"target was page {target_page_idx}"
+            )
+            return ""
+        # CRITICAL: verify pagination actually took effect server-side.
+        # _click_next_page returns True after clicking, but TikTok's XHR
+        # row fetch may not have started — we need to wait for the pager's
+        # "checked" indicator to advance to the new page number. Without
+        # this, we proceed too fast and the row search runs against stale
+        # page-N rows (still in DOM mid-transition).
+        expected_page_label = str(step + 2)  # started at page 1, want page step+2
+        try:
+            page.wait_for_function(
+                "(p) => { const a = document.querySelectorAll("
+                "'li.byted-pager-item-checked'); "
+                "return a.length > 0 && a[0].textContent.trim() === p; }",
+                arg=expected_page_label,
+                timeout=6000,
+            )
+        except Exception:
+            on_progress(
+                f"    pager didn't advance to page {expected_page_label} in 6s"
+            )
+            return ""
+        # Wait for the new page's row XHR data to fully populate the table.
+        # networkidle is more accurate than a fixed timeout — covers slow
+        # cell-data fetches that lag a few seconds.
+        try:
+            page.wait_for_load_state("networkidle", timeout=5000)
+        except Exception:
+            pass
+        page.wait_for_timeout(500)
+
+    # Locate project row on current page — wait_for handles lazy-rendered
+    # rows at the bottom of the page (byted renders rows top-to-bottom; an
+    # immediate count() check misses rows still en-route to DOM).
+    #
+    # If not found on expected page, walk forward up to 3 more pages: the
+    # cooperation tab can shift between scan and URL-capture (other users
+    # / projects updating) — what was on page 2 during scan might be on
+    # page 3 now. Keeps US's race-on-page-2 from being a hard failure.
+    target = page.locator("tr.byted-Table-Row", has_text=project_id).first
+    found = False
+    try:
+        target.wait_for(state="attached", timeout=5000)
+        found = True
+    except Exception:
+        pass
+    if not found:
+        for _extra_step in range(3):
+            if not cooperation._click_next_page(page, lambda _m: None):
+                break
+            try:
+                page.wait_for_function(
+                    "() => document.querySelectorAll("
+                    "'tr.byted-Table-Row td.byted-Table-Cell').length >= 5",
+                    timeout=4000,
+                )
+            except Exception:
+                pass
+            page.wait_for_timeout(600)
+            target = page.locator(
+                "tr.byted-Table-Row", has_text=project_id
+            ).first
+            try:
+                target.wait_for(state="attached", timeout=3000)
+                on_progress(
+                    f"    project {project_id} found on adjacent page "
+                    f"(scan said page {target_page_idx})"
+                )
+                found = True
+                break
+            except Exception:
+                continue
+    if not found:
+        on_progress(
+            f"    project {project_id} not found on page {target_page_idx} "
+            f"or 3 adjacent pages"
+        )
+        return ""
+
+    pre_url = page.url
+    candidates = [
+        target.locator("p.byted-typography").first,
+        target.locator("td.byted-Table-Cell").first,
+        target,  # whole row
+    ]
+    for cand in candidates:
+        try:
+            if cand.count() == 0:
+                continue
+            cand.click(timeout=3000)
+        except Exception:
+            continue
+        try:
+            page.wait_for_function(
+                "(prev) => location.href !== prev && location.href.includes('/campaigns/')",
+                arg=pre_url, timeout=4000,
+            )
+            return page.url
+        except Exception:
+            continue
+    on_progress(
+        f"    could not navigate to project {project_id}; clicks didn't trigger nav"
+    )
+    return ""
 
 
 def _group_reviewed_by_region(

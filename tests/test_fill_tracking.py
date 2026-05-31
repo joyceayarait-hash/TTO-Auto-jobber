@@ -273,3 +273,91 @@ def test_normalize_pk_coerces_float_to_int_string():
     assert io_excel._normalize_pk(111.0) == "111"
     assert io_excel._normalize_pk("  abc  ") == "abc"
     assert io_excel._normalize_pk(42) == "42"
+
+
+# ---------- @project_url resolver: prefer captured 项目网址, fallback to template ----------
+
+def test_fill_uses_captured_project_url_when_present(tmp_path, monkeypatch):
+    """If collection has 项目网址 populated (from cooperation navigation),
+    fill uses it directly — NOT the url_format template."""
+    coll = tmp_path / "coll.xlsx"
+    track = tmp_path / "track.xlsx"
+    real_url = "https://ads.tiktok.com/creative/forpartners/management/campaigns/9999999?region=us_ttp"
+    _write_collection(coll, [
+        _row_dict(项目名="P1", 项目ID="111", 品牌="B1", 国家="美国",
+                  region="us_ttp", 项目网址=real_url,
+                  接受时间="2026-05-30T10:00:00"),
+    ])
+    _make_tracking_xlsx(
+        track,
+        headers=["项目名称", "项目ID", "邀请日期", "国家", "品牌名称", "项目网址"],
+        rows=[],
+    )
+    monkeypatch.setattr(
+        "tiktok_auto.io_excel.paths.resolve_from_root",
+        lambda p: tmp_path / p,
+    )
+    fill_tracking_sheet(coll, track, CFG_BASE, dry_run=False)
+    wb = openpyxl.load_workbook(track)
+    ws = wb.active
+    # Row 2 = first data row; column 6 = 项目网址 in our test layout
+    # (headers: 项目名称, 项目ID, 邀请日期, 国家, 品牌名称, 项目网址)
+    written_url = ws.cell(row=2, column=6).value
+    assert written_url == real_url  # NOT the template-built URL
+
+
+def test_fill_falls_back_to_template_when_url_captured_empty(tmp_path, monkeypatch):
+    """For older collection rows without captured URL, template fallback still works."""
+    coll = tmp_path / "coll.xlsx"
+    track = tmp_path / "track.xlsx"
+    _write_collection(coll, [
+        _row_dict(项目名="P1", 项目ID="111", 品牌="B1", 国家="美国",
+                  region="us_ttp",   # 项目网址 left empty
+                  接受时间="2026-05-30T10:00:00"),
+    ])
+    _make_tracking_xlsx(
+        track,
+        headers=["项目名称", "项目ID", "邀请日期", "国家", "品牌名称", "项目网址"],
+        rows=[],
+    )
+    monkeypatch.setattr(
+        "tiktok_auto.io_excel.paths.resolve_from_root",
+        lambda p: tmp_path / p,
+    )
+    report = fill_tracking_sheet(coll, track, CFG_BASE, dry_run=False)
+    wb = openpyxl.load_workbook(track)
+    ws = wb.active
+    written_url = ws.cell(row=2, column=6).value
+    # Template fallback: built from project_id (111) + region (us_ttp)
+    assert written_url == "https://ads.tiktok.com/c/111?region=us_ttp"
+    # Should also emit a warning about template fallback
+    assert any("template" in w for w in report.warnings)
+
+
+def test_fill_no_captured_url_and_no_template_returns_empty(tmp_path, monkeypatch):
+    cfg = {
+        "tracking": {
+            **CFG_BASE["tracking"],
+            "url_format": "",  # template not configured
+        }
+    }
+    coll = tmp_path / "coll.xlsx"
+    track = tmp_path / "track.xlsx"
+    _write_collection(coll, [
+        _row_dict(项目名="P1", 项目ID="111", 品牌="B1", 国家="美国",
+                  region="us_ttp", 接受时间="2026-05-30T10:00:00"),
+    ])
+    _make_tracking_xlsx(
+        track,
+        headers=["项目名称", "项目ID", "邀请日期", "国家", "品牌名称", "项目网址"],
+        rows=[],
+    )
+    monkeypatch.setattr(
+        "tiktok_auto.io_excel.paths.resolve_from_root",
+        lambda p: tmp_path / p,
+    )
+    report = fill_tracking_sheet(coll, track, cfg, dry_run=False)
+    wb = openpyxl.load_workbook(track)
+    ws = wb.active
+    assert (ws.cell(row=2, column=6).value or "") == ""
+    assert any("recover-cooperation" in w for w in report.warnings)

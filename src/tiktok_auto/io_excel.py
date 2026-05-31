@@ -57,6 +57,7 @@ COLLECTION_COLUMNS = [
     "项目名",
     "项目ID",
     "region",
+    "项目网址",
     "品牌",
     "AI 类型",
     "国家",
@@ -162,6 +163,7 @@ def _accept_result_to_row(result: AcceptResult) -> dict:
         "项目名": result.reviewed.project_name,
         "项目ID": result.project_id or "",
         "region": result.region or "",
+        "项目网址": result.project_url or "",
         "品牌": result.reviewed.brand,
         "AI 类型": str(raw.get("AI 类型") or ""),
         "国家": str(raw.get("国家") or labels.get("项目国家/地区") or ""),
@@ -187,7 +189,10 @@ def _accept_result_to_row(result: AcceptResult) -> dict:
 def _style_collection_sheet(ws, row_count: int) -> None:
     from openpyxl.styles import Alignment, Font, PatternFill
 
-    widths = [18, 22, 18, 10, 14, 12, 10, 10, 8, 26, 12, 14, 50, 50,
+    # Columns: 接受时间/项目名/项目ID/region/项目网址/品牌/AI类型/国家/语言/名额/
+    #   联系人邮件/联系人姓名/电话/描述原/描述中/达人类别/偏好/解决方案/性别/年龄/
+    #   视频指南/广告授权/状态/备注
+    widths = [18, 22, 18, 10, 50, 14, 12, 10, 10, 8, 26, 12, 14, 50, 50,
               24, 30, 18, 10, 10, 50, 14, 12, 24]
     for i, w in enumerate(widths, start=1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = w
@@ -198,8 +203,10 @@ def _style_collection_sheet(ws, row_count: int) -> None:
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
     wrap = Alignment(wrap_text=True, vertical="top")
+    # After adding 项目网址 at col 5, the previously-wrapped columns M/N/P/T
+    # shift right by one → N/O/Q/U.
     for row_idx in range(2, row_count + 2):
-        for col_letter in ("M", "N", "P", "T"):
+        for col_letter in ("N", "O", "Q", "U"):
             ws[f"{col_letter}{row_idx}"].alignment = wrap
 
 
@@ -539,12 +546,32 @@ def _make_date_resolver(src_col: str):
 
 
 def _make_url_resolver(primary_key: str, url_format: str, default_region: str):
-    if not url_format:
-        def disabled(_row: pd.Series) -> tuple[object, str]:
-            return "", "tracking.url_format empty in runtime.yaml; URL not built"
-        return disabled
+    """
+    For each collection row, prefer the REAL detail-page URL captured during
+    cooperation navigation (column '项目网址'). Fall back to building from
+    url_format template + project_id + region for older rows where capture
+    didn't happen.
 
+    TikTok One's URL path uses a different ID than the cooperation-tab
+    project_id, so the template fallback often produces wrong URLs — only
+    the captured-from-navigation URL is reliable.
+    """
     def resolve(row: pd.Series) -> tuple[object, str]:
+        # 1. Prefer captured real URL (most accurate)
+        real_url = ""
+        if "项目网址" in row.index:
+            v = row.get("项目网址")
+            if v is not None and not (isinstance(v, float) and pd.isna(v)):
+                real_url = str(v).strip()
+        if real_url:
+            return real_url, ""
+
+        # 2. Fall back to template if configured
+        if not url_format:
+            return "", (
+                "no captured 项目网址 in collection; tracking.url_format empty "
+                "→ rerun recover-cooperation to populate URLs"
+            )
         pid_raw = row.get(primary_key)
         if pid_raw is None or (isinstance(pid_raw, float) and pd.isna(pid_raw)):
             return "", "no project_id; URL not built"
@@ -559,9 +586,16 @@ def _make_url_resolver(primary_key: str, url_format: str, default_region: str):
             or not str(region_raw).strip()
         ):
             region = default_region
-            warning = f"region missing in collection row, used default {default_region!r}"
+            warning = (
+                f"region missing in collection row, used default {default_region!r}; "
+                f"NOTE: built URL via template — re-run recover-cooperation for accurate URL"
+            )
         else:
             region = str(region_raw).strip()
+            warning = (
+                "URL built via template using project_id (likely wrong vs real URL); "
+                "re-run recover-cooperation to capture the real URL"
+            )
         return url_format.format(project_id=pid, region=region), warning
     return resolve
 
