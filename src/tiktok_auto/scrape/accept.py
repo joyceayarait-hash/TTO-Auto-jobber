@@ -309,9 +309,11 @@ def capture_cooperation(
                     "brand": ro.brand,
                     "ai_category": str(ro.raw.get("AI 类型") or ""),
                     "region": str(ro.raw.get("region") or ""),
+                    "time_remaining": str(ro.raw.get("剩余时间") or ""),
                 })
             ai_pairings = cooperation.match_with_ai(
                 ai_input, remaining_candidates, provider, on_progress, cost_log,
+                debug_dump_dir=paths.data_path(".devtools-snapshots"),
             )
             for ai_pos, cand_pos in ai_pairings.items():
                 accepted_idx = leftover_indices[ai_pos]

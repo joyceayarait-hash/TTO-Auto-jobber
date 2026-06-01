@@ -318,17 +318,19 @@ def match_with_ai(
     on_progress: ProgressCb,
     cost_log: Path | None = None,
     max_attempts: int = 2,
+    debug_dump_dir: Path | None = None,
 ) -> dict[int, int | None]:
     """
     Ask the LLM to pair accepted items (each with name + brand + ai_category
-    + region) to cooperation candidate rows.
+    + region + time_remaining) to cooperation candidate rows.
 
-    Retries up to `max_attempts` times on empty response or invalid JSON
-    (DeepSeek occasionally returns '' on transient errors). Returns None for
-    each accepted item if every attempt fails.
+    Uses TIME REMAINING as a strong signal: newly-accepted projects have
+    ~2 days remaining (format like '2D 19h'), older projects much less.
 
-    Caller should typically call this AFTER `match_exact` for the leftovers,
-    not on the full list — keeps prompts small and pairings auditable.
+    Retries up to `max_attempts` times on empty response or invalid JSON.
+    When `debug_dump_dir` is provided, every attempt's full system / user /
+    response is dumped to a timestamped file so transient failures can be
+    audited offline.
     """
     if not accepted_meta or not coop_rows:
         return {i: None for i in range(len(accepted_meta))}
@@ -338,11 +340,12 @@ def match_with_ai(
 
     accepted_lines = "\n".join(
         f"{i + 1}. name={a.get('name', '')!r}, brand={a.get('brand', '')!r}, "
-        f"ai_category={a.get('ai_category', '')!r}, region={a.get('region', '')!r}"
+        f"ai_category={a.get('ai_category', '')!r}, region={a.get('region', '')!r}, "
+        f"time_remaining={a.get('time_remaining', '')!r}"
         for i, a in enumerate(accepted_meta)
     )
-    # Cells trimmed to 6 entries — enough for brand/region/status/quota signals
-    # without flooding the LLM with noise (long descriptions, video guides).
+    # Cells trimmed to 6 entries — enough for brand/region/status/quota/time
+    # signals without flooding the LLM with noise (long descriptions, guides).
     cand_lines = "\n".join(
         f"{chr(65 + i)}. project_name={c.get('project_name', '')!r}, "
         f"project_id={c.get('project_id', '')!r}, region={c.get('region', '')!r}, "
@@ -352,12 +355,13 @@ def match_with_ai(
     system = (
         "You match newly-accepted TikTok One projects to their cooperation-tab "
         "rows. Project names may differ (truncation, suffix, brand prefix, "
-        "translation). Use brand + region + ai_category + cell contents "
-        "(status, remaining slots, time remaining like '20h') as signals. "
-        "MAKE A BEST GUESS when brand or region matches strongly even if the "
-        "project name is different — many cooperation entries don't keep the "
-        "original 邀请-tab name verbatim. Return \"none\" ONLY when no candidate "
-        "has any brand/region/category overlap."
+        "translation). Use ALL signals: brand + region + ai_category + cell "
+        "contents AND ESPECIALLY TIME REMAINING. Newly-accepted projects show "
+        "time like '2D 19h' or 'in 2D 5h' (about 48h left). Older projects "
+        "show '12h', '5h', or already past — those are NOT today's accepts. "
+        "MAKE A BEST GUESS when brand+region+time-remaining match strongly even "
+        "if project name differs. Return \"none\" ONLY when no candidate "
+        "matches on brand/region AND has a fresh time-remaining signature."
     )
     user = (
         f"JUST ACCEPTED (find each in cooperation):\n{accepted_lines}\n\n"
@@ -377,6 +381,10 @@ def match_with_ai(
         if cost_log is not None:
             from ..llm.cost import record
             record(cost_log, response, purpose="coop_match")
+
+        # Always dump prompt + response for offline audit (success or fail)
+        if debug_dump_dir is not None:
+            _dump_ai_call(debug_dump_dir, attempt + 1, system, user, response, on_progress)
 
         text = (response.text or "").strip()
         if text.startswith("```"):
@@ -414,6 +422,36 @@ def match_with_ai(
 
     on_progress(f"  AI pairing failed after {max_attempts} attempts: {last_err}")
     return {i: None for i in range(len(accepted_meta))}
+
+
+def _dump_ai_call(
+    debug_dir: Path,
+    attempt: int,
+    system: str,
+    user: str,
+    response,
+    on_progress: ProgressCb,
+) -> None:
+    """Dump full prompt + response of one AI call to a timestamped file."""
+    try:
+        import datetime as _dt
+        debug_dir.mkdir(parents=True, exist_ok=True)
+        stamp = _dt.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        path = debug_dir / f"{stamp}-ai-coop-match-attempt{attempt}.txt"
+        body = (
+            f"=== model={getattr(response, 'model', '?')}, "
+            f"provider={getattr(response, 'provider', '?')}, "
+            f"input_tokens={getattr(response, 'input_tokens', '?')}, "
+            f"output_tokens={getattr(response, 'output_tokens', '?')} ===\n\n"
+            f"=== SYSTEM PROMPT ===\n{system}\n\n"
+            f"=== USER PROMPT ===\n{user}\n\n"
+            f"=== RESPONSE (len={len(response.text or '')}) ===\n"
+            f"{response.text!r}\n"
+        )
+        path.write_text(body, encoding="utf-8")
+        on_progress(f"    AI debug dump → {path}")
+    except Exception as e:
+        on_progress(f"    AI debug dump failed: {e}")
 
 
 # ---------- shared helpers ----------

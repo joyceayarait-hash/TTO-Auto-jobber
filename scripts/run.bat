@@ -16,7 +16,7 @@ echo   4. Show today's LLM cost    (查今日 AI 花费)
 echo   5. Clean stuck browser      (清理残留进程)
 echo   6. Fill tracking sheet      (同步进你的跟踪表)
 echo   7. Invite creators          (今日接的项目自动邀请达人)
-echo   8. Recover cooperation      (process 后 unmatched 多?用这个补抓项目ID)
+echo   8. Recover URLs (rescue)    (仅 process 后部分 unmatched 时用,正常不需要)
 echo   0. Exit
 echo ============================================
 set "choice="
