@@ -1,10 +1,9 @@
-"""Multi-region grouping: accept._group_reviewed_by_region + invite._group_plans_by_region."""
+"""Multi-region grouping for accept (M3). Invite no longer groups by region —
+M4 navigates per-project via captured project_url."""
 from __future__ import annotations
 
-from tiktok_auto.match import InvitePlan, PoolCreator
 from tiktok_auto.models import ReviewedOrder
 from tiktok_auto.scrape.accept import _group_reviewed_by_region
-from tiktok_auto.scrape.invite import _group_plans_by_region
 
 SLUG_MAP = {
     "us_ttp": ("美区", "https://x.com/?region=us_ttp"),
@@ -64,51 +63,3 @@ def test_group_reviewed_preserves_slug_map_order():
 
 def test_group_reviewed_empty_slug_map_returns_empty():
     assert _group_reviewed_by_region([_ro("A", "us_ttp")], {}) == []
-
-
-# ---------- invite ----------
-
-def _plan(name: str, region_slug: str = "", country: str = "美国") -> InvitePlan:
-    return InvitePlan(
-        project_id=name,
-        project_name=name,
-        region_country=country,
-        ai_category="游戏",
-        quota_remaining=1,
-        region_slug=region_slug,
-        preferred=[PoolCreator(
-            handle=name.lower(), user_id=name, region_country=country,
-            tags=frozenset({"游戏"}),
-        )],
-    )
-
-
-def test_group_plans_by_explicit_region_slug():
-    ps = [
-        _plan("US1", "us_ttp"),
-        _plan("EU1", "eu_ttp"),
-        _plan("US2", "us_ttp"),
-        _plan("ROW1", "row"),
-    ]
-    out = _group_plans_by_region(ps, SLUG_MAP)
-    names_by_slug = {slug: [p.project_name for p in plans]
-                     for _d, _u, slug, plans in out}
-    assert names_by_slug == {
-        "us_ttp": ["US1", "US2"],
-        "eu_ttp": ["EU1"],
-        "row":    ["ROW1"],
-    }
-
-
-def test_group_plans_missing_slug_falls_back_to_first():
-    ps = [_plan("X", "")]
-    out = _group_plans_by_region(ps, SLUG_MAP)
-    first = next(plans for _d, _u, slug, plans in out if slug == "us_ttp")
-    assert [p.project_name for p in first] == ["X"]
-
-
-def test_group_plans_unknown_slug_falls_back():
-    ps = [_plan("X", "wat")]
-    out = _group_plans_by_region(ps, SLUG_MAP)
-    first = next(plans for _d, _u, slug, plans in out if slug == "us_ttp")
-    assert [p.project_name for p in first] == ["X"]

@@ -43,6 +43,10 @@ class InvitePlan:
     # Empty for legacy collection xlsx pre-multi-region; caller falls back to
     # the first configured region URL.
     region_slug: str = ""
+    # Real project detail-page URL (column 项目网址 in collection xlsx, captured
+    # by M3 / recover-cooperation). Used by scrape/invite.py to navigate
+    # directly to the project page instead of searching cooperation tab.
+    project_url: str = ""
     preferred: list[PoolCreator] = field(default_factory=list)   # matched via ai_to_preferred_tags
     fallback: list[PoolCreator] = field(default_factory=list)    # matched only via fallback_to_any
     skipped_reason: str = ""   # set when this project can't be invited at all
@@ -228,18 +232,22 @@ def plan_invites_for_project(
     def rank(c: PoolCreator) -> tuple[int, str]:
         return (-c.credit_score, c.handle)
 
+    # NOTE: We deliberately do NOT slice preferred/fallback at quota_remaining.
+    # invite.py walks all_picks and stops when invited_count reaches quota OR
+    # the list is exhausted. This way, if a handle is not found on TikTok
+    # (creator_not_found), invite.py just keeps pulling the next ranked
+    # candidate from the same tag group before falling back to random.
     if preferred_tags:
         matched = [c for c in eligible if c.tags & preferred_tags]
         matched.sort(key=rank)
-        plan.preferred = matched[:quota_remaining]
+        plan.preferred = matched
     picked_handles = {c.handle for c in plan.preferred}
 
-    remaining_slots = quota_remaining - len(plan.preferred)
     fallback_on = bool((cfg_invite or {}).get("fallback_to_any", True))
-    if remaining_slots > 0 and fallback_on:
+    if fallback_on:
         leftover = [c for c in eligible if c.handle not in picked_handles]
         leftover.sort(key=rank)
-        plan.fallback = leftover[:remaining_slots]
+        plan.fallback = leftover
 
     if not plan.all_picks:
         if preferred_tags and not fallback_on:
@@ -320,6 +328,7 @@ def build_today_plans(
         ai_cat = str(row.get("AI 类型") or "").strip() or "其他"
         original_quota = _row_int(row.get("名额"), default=0)
         region_slug = str(row.get("region") or "").strip()
+        project_url = str(row.get("项目网址") or "").strip()
 
         already_invited = history.creators_assigned_to_project(history_db, project_id)
         quota_remaining = max(original_quota - len(already_invited), 0)
@@ -334,6 +343,7 @@ def build_today_plans(
                 quota_remaining=quota_remaining,
                 already_invited_count=len(already_invited),
                 region_slug=region_slug,
+                project_url=project_url,
                 skipped_reason=f"no creator pool for region {country!r} "
                                f"(check runtime.yaml invite.creator_sheets)",
             )
@@ -353,6 +363,7 @@ def build_today_plans(
         )
         plan.already_invited_count = len(already_invited)
         plan.region_slug = region_slug
+        plan.project_url = project_url
         plans.append(plan)
         log(
             f"{project_name}: quota={quota_remaining} "

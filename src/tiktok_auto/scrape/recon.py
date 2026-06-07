@@ -299,45 +299,76 @@ def scrape_pending(
                 )
                 continue
 
-            # Wait for row count to stop changing (avoid lazy-render miss like
-            # US 17→16). Best-effort: returns stable count or last seen on timeout.
-            stable_count = _wait_for_row_count_stable(
-                page, settle_seconds=2.0, max_seconds=10.0,
-            )
-            on_progress(f"  Region {region_display}: row count stabilized at {stable_count}.")
+            # Walk every page of 待回复 results, not just page 1.
+            collected_in_region = 0
+            page_idx = 1
+            while True:
+                # Wait for row count to stop changing (avoid lazy-render miss
+                # like US 17→16). Returns stable count or last seen on timeout.
+                stable_count = _wait_for_row_count_stable(
+                    page, settle_seconds=2.0, max_seconds=10.0,
+                )
+                on_progress(
+                    f"  Region {region_display} page {page_idx}: "
+                    f"row count stabilized at {stable_count}."
+                )
 
-            all_rows = page.locator("tr.byted-Table-Row").all()
-            rows = [r for r in all_rows if r.locator("td.byted-Table-Cell").count() > 0]
-            on_progress(
-                f"  Region {region_display}: {len(all_rows)} total / "
-                f"{len(rows)} data rows."
-            )
-            if limit is not None:
-                rows = rows[:limit]
-                on_progress(f"  Capped to first {len(rows)} for this region (--limit).")
+                all_rows = page.locator("tr.byted-Table-Row").all()
+                rows = [r for r in all_rows if r.locator("td.byted-Table-Cell").count() > 0]
+                on_progress(
+                    f"  Region {region_display} page {page_idx}: "
+                    f"{len(all_rows)} total / {len(rows)} data rows."
+                )
 
-            for i, row in enumerate(rows, 1):
-                row_data: dict[str, object] = {
-                    "_region_slug": region_slug,
-                    "_region_display": region_display,
-                }
-                try:
-                    row_data.update(_read_row_cells(row))
-                    row.click()
-                    _wait_for_drawer_ready(page)
-                    panel_html = _capture_expanded_panel_html(page)
-                    labels = extract_from_html(panel_html) if panel_html else {}
-                    row_data["_labels"] = labels
+                if limit is not None:
+                    remaining = limit - collected_in_region
+                    if remaining <= 0:
+                        on_progress(
+                            f"  Region {region_display}: --limit reached "
+                            f"({collected_in_region}); stopping pagination."
+                        )
+                        break
+                    if len(rows) > remaining:
+                        rows = rows[:remaining]
+                        on_progress(
+                            f"  Capped to first {len(rows)} on this page (--limit)."
+                        )
+
+                for i, row in enumerate(rows, 1):
+                    row_data: dict[str, object] = {
+                        "_region_slug": region_slug,
+                        "_region_display": region_display,
+                    }
+                    try:
+                        row_data.update(_read_row_cells(row))
+                        row.click()
+                        _wait_for_drawer_ready(page)
+                        panel_html = _capture_expanded_panel_html(page)
+                        labels = extract_from_html(panel_html) if panel_html else {}
+                        row_data["_labels"] = labels
+                        on_progress(
+                            f"  [p{page_idx} {i}/{len(rows)}] OK "
+                            f"{row_data.get('project_name', '?')} "
+                            f"(labels: {len(labels)})"
+                        )
+                        _close_drawer(page)
+                        page.wait_for_timeout(300)
+                    except Exception as exc:
+                        row_data["_error"] = str(exc)
+                        on_progress(f"  [p{page_idx} {i}/{len(rows)}] FAIL {exc}")
+                    orders.append(row_data)
+                    collected_in_region += 1
+
+                # Try advancing to the next page; stop on disabled / no-pager
+                if limit is not None and collected_in_region >= limit:
+                    break
+                if not _go_to_next_recon_page(page, on_progress):
                     on_progress(
-                        f"  [{i}/{len(rows)}] OK {row_data.get('project_name', '?')} "
-                        f"(labels: {len(labels)})"
+                        f"  Region {region_display}: no more pages "
+                        f"(processed {collected_in_region} order(s) across {page_idx} page(s))."
                     )
-                    _close_drawer(page)
-                    page.wait_for_timeout(300)
-                except Exception as exc:
-                    row_data["_error"] = str(exc)
-                    on_progress(f"  [{i}/{len(rows)}] FAIL {exc}")
-                orders.append(row_data)
+                    break
+                page_idx += 1
 
         if _scrape_unraised_zero(orders, region_urls):
             raise ScrapeError(
@@ -358,3 +389,62 @@ def scrape_pending(
 def _scrape_unraised_zero(orders: list[dict], regions: dict[str, str]) -> bool:
     """If we attempted >=1 region but extracted 0 rows total, treat as error."""
     return len(regions) >= 1 and len(orders) == 0
+
+
+_PAGER_ITEM_SEL = "li.byted-pager-item, li.ks-pager-item, .byted-pager-item, .ks-pager-item"
+_PAGER_NEXT_ICON_SEL = ".byted-icon-right, .ks-icon-right"
+
+
+def _go_to_next_recon_page(page, on_progress: ProgressCb) -> bool:
+    """
+    Click the recon table's pager 'next' button. Returns True if the page
+    actually advanced (verified by first-row text change), False if there
+    is no next page, the button is disabled, or rows didn't refresh.
+    """
+    # Snapshot first row text — used to detect actual page change after click
+    first_cells = page.locator("tr.byted-Table-Row td.byted-Table-Cell").all()
+    snapshot = ""
+    if first_cells:
+        try:
+            snapshot = (first_cells[0].text_content() or "")[:120]
+        except Exception:
+            pass
+
+    pager_items = page.locator(_PAGER_ITEM_SEL).all()
+    if not pager_items:
+        return False  # single-page table
+
+    next_item = None
+    for item in pager_items:
+        if item.locator(_PAGER_NEXT_ICON_SEL).count() > 0:
+            cls = item.get_attribute("class") or ""
+            if "disabled" in cls.lower():
+                return False
+            next_item = item
+            break
+    if next_item is None:
+        return False
+
+    try:
+        next_item.click(timeout=3000)
+    except Exception as exc:
+        on_progress(f"    pager next click failed: {exc}")
+        return False
+
+    # Wait for first row to change (= new page rendered) or timeout
+    try:
+        page.wait_for_function(
+            "(snap) => { "
+            "  const cells = document.querySelectorAll("
+            "    'tr.byted-Table-Row td.byted-Table-Cell'); "
+            "  if (cells.length === 0) return false; "
+            "  return (cells[0].textContent || '').slice(0, 120) !== snap; "
+            "}",
+            arg=snapshot,
+            timeout=10000,
+        )
+        page.wait_for_timeout(500)  # let lazy rows render
+        return True
+    except Exception:
+        on_progress("    pager next clicked but rows didn't change in 10s — stopping")
+        return False

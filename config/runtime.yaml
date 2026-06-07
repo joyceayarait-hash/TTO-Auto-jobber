@@ -84,6 +84,9 @@ invite:
     # 带货 / 探店 / 评测 / 其他:留空,fallback_to_any 来兜
   # 优先匹配凑不满项目名额时,是否从同地区池里随便挑(排除已邀请的)。
   fallback_to_any: true
+  # creators.xlsx 池子全部 picks 用完后,项目名额还没填满时,是否切到
+  # TikTok One「所有合作的达人」子 tab 随机邀请兜底。关掉则名额不足就停。
+  random_fallback_enabled: true
   # 邀请节奏(沿用 accept 的 2-5s 随机)。
   delay_min_sec: 2
   delay_max_sec: 5

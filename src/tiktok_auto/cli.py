@@ -615,11 +615,13 @@ def invite_cmd(collection_xlsx: Path | None, confirm: bool) -> None:
     io_excel.write_invite_report(plans, report_path)
     console.print(f"[green]Wrote invite plan: {report_path}[/green]")
 
-    n_planned = sum(len(p.all_picks) for p in plans)
+    n_quota = sum(p.quota_remaining for p in plans if p.all_picks)
+    n_pool = sum(len(p.all_picks) for p in plans)
     n_skipped = sum(1 for p in plans if not p.all_picks)
     console.print(
         f"[cyan]Summary: {len(plans)} projects today, "
-        f"{n_planned} creator invites planned, "
+        f"up to {n_quota} pool-invite slots (chosen from {n_pool} ranked candidates; "
+        f"random fallback fills any remaining slots), "
         f"{n_skipped} projects skipped (see 'status' column).[/cyan]"
     )
 
@@ -631,7 +633,7 @@ def invite_cmd(collection_xlsx: Path | None, confirm: bool) -> None:
         return
 
     console.print(
-        f"\n[bold red]ABOUT TO INVITE {n_planned} CREATORS across "
+        f"\n[bold red]ABOUT TO FILL UP TO {n_quota} INVITE SLOTS across "
         f"{len(plans) - n_skipped} PROJECTS via the live browser.[/bold red]"
     )
     try:

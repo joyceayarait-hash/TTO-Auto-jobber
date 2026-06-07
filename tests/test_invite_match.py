@@ -57,6 +57,9 @@ CFG_INVITE = {
 
 
 def test_plan_preferred_only_when_enough():
+    """Pool returns FULL ranked lists (not sliced at quota) — invite.py is
+    the one that stops at quota_remaining. This lets invite.py keep trying
+    more pool candidates when 'creator_not_found' happens on TikTok."""
     pool = [
         _creator("gamer_a", "游戏类", credit=99),
         _creator("gamer_b", "App类/游戏类", credit=95),
@@ -68,9 +71,10 @@ def test_plan_preferred_only_when_enough():
         ai_category="游戏", quota_remaining=2,
         creator_pool=pool, already_invited_ids=set(), cfg_invite=CFG_INVITE,
     )
-    # Both preferred picks come from 游戏-tagged creators, highest credit first
+    # All 游戏-tagged creators show up in preferred (ranked by credit desc)
     assert [c.handle for c in plan.preferred] == ["gamer_a", "gamer_b"]
-    assert plan.fallback == []
+    # Fallback fills with all remaining (non-preferred) eligibles, ranked
+    assert [c.handle for c in plan.fallback] == ["life_b", "life_a"]
     assert plan.skipped_reason == ""
 
 
@@ -87,9 +91,10 @@ def test_plan_fallback_fills_gap():
         creator_pool=pool, already_invited_ids=set(), cfg_invite=CFG_INVITE,
     )
     assert [c.handle for c in plan.preferred] == ["gamer_a"]
-    # Fallback: 2 more from leftover (life_b > life_a > misc by credit)
-    assert [c.handle for c in plan.fallback] == ["life_b", "life_a"]
-    assert len(plan.all_picks) == 3
+    # Fallback returns ALL leftover (life_b > life_a > misc by credit desc),
+    # not just (quota-len(preferred)) of them.
+    assert [c.handle for c in plan.fallback] == ["life_b", "life_a", "misc"]
+    assert len(plan.all_picks) == 4
 
 
 def test_plan_no_preferred_uses_all_fallback():
