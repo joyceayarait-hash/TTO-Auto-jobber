@@ -1,0 +1,379 @@
+/* ============================================================
+ * glass.css — v4 refined glass + interactive primitives
+ *
+ * Glass on: chrome, modals, interactive surfaces only.
+ * NO shimmer, NO perpetual glow pulse, NO spring overshoot.
+ * Transitions 120-180ms ease-out.
+ * ============================================================ */
+
+/* ============================================================
+ *  glass surfaces
+ * ============================================================ */
+.glass-chrome {
+  background: rgba(255, 255, 255, 0.025);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+}
+
+/* the OUTER page container — one big rounded surface */
+.glass-surface {
+  background: var(--bg-surface);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: var(--border-card);
+  border-radius: var(--r-surface);
+  box-shadow: var(--shadow-sm), var(--highlight-top);
+}
+
+.glass-modal {
+  background: rgba(22, 22, 27, 0.92);
+  backdrop-filter: blur(32px) saturate(160%);
+  -webkit-backdrop-filter: blur(32px) saturate(160%);
+  border: var(--border-card);
+  box-shadow: var(--shadow-xl), var(--highlight-top);
+}
+
+/* divider variants */
+.hl-bottom { border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.hl-top    { border-top:    1px solid rgba(255, 255, 255, 0.06); }
+.hl-grad-h { height: 1px; background: var(--hairline-h); border: none; margin: 0; }
+
+/* ============================================================
+ *  buttons — restrained, fast transitions
+ * ============================================================ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px var(--s-3);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  border-radius: var(--r-button);
+  color: var(--paper-1);
+  background: var(--glass-interactive);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--tx-fast), border-color var(--tx-fast),
+              color var(--tx-fast);
+}
+.btn:hover {
+  background: var(--glass-interactive-hover);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+.btn:active { background: rgba(255, 255, 255, 0.03); }
+
+/* primary CTA — solid red, STATIC subtle glow */
+.btn-primary {
+  background: var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--paper-3);
+  box-shadow: var(--shadow-accent), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: background var(--tx-fast), border-color var(--tx-fast),
+              box-shadow var(--tx-fast), transform var(--tx-fast);
+}
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: rgba(255, 255, 255, 0.20);
+  box-shadow: var(--shadow-accent-hover), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transform: translateY(-1px);
+}
+.btn-primary:active {
+  background: var(--accent-press);
+  transform: translateY(0);
+  box-shadow: var(--shadow-accent), inset 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.btn-ghost {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--paper-1);
+}
+.btn-ghost:hover {
+  background: var(--glass-interactive);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.btn-lg {
+  padding: var(--s-3) var(--s-6);
+  font-size: var(--fs-h1);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.005em;
+  min-height: 44px;
+  border-radius: var(--r-button);
+}
+
+.btn-sm {
+  padding: 3px var(--s-2);
+  font-size: var(--fs-caption);
+  border-radius: var(--r-chip);
+}
+
+.btn-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  border-radius: var(--r-chip);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--paper-1);
+  transition: background var(--tx-fast), color var(--tx-fast);
+}
+.btn-icon:hover { background: var(--glass-interactive-hover); }
+.btn-icon:active { background: rgba(255, 255, 255, 0.02); }
+
+.btn-danger {
+  border-color: rgba(219, 53, 64, 0.30);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.btn-danger:hover {
+  background: var(--accent-soft-2);
+  border-color: var(--accent);
+  color: var(--paper-3);
+}
+
+/* ============================================================
+ *  Y/N toggle group — semantic: Y = accept (green), N = reject (red)
+ *  Used in the Review table. Pair of small toggle-like buttons.
+ * ============================================================ */
+.yn-group {
+  display: inline-flex;
+  gap: 4px;
+}
+.yn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 var(--s-2);
+  font-size: 11px;
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: var(--glass-interactive);
+  color: var(--gray-3);
+  cursor: pointer;
+  transition: background var(--tx-fast), border-color var(--tx-fast),
+              color var(--tx-fast), box-shadow var(--tx-fast);
+}
+.yn-btn:hover {
+  background: var(--glass-interactive-hover);
+  color: var(--paper-1);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.yn-y.is-active {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--paper-3);
+  box-shadow: 0 1px 4px rgba(94, 166, 114, 0.30),
+              inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.yn-y.is-active:hover {
+  background: #6CB57E;
+  border-color: #6CB57E;
+}
+.yn-n.is-active {
+  background: var(--fail);
+  border-color: var(--fail);
+  color: var(--paper-3);
+  box-shadow: 0 1px 4px rgba(194, 72, 72, 0.30),
+              inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.yn-n.is-active:hover {
+  background: #D05656;
+  border-color: #D05656;
+}
+
+/* ============================================================
+ *  chips, badges, status dots — NO GLOW
+ * ============================================================ */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 2px var(--s-2);
+  font-size: var(--fs-caption);
+  background: var(--glass-interactive);
+  color: var(--paper-1);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--r-chip);
+  line-height: 1.45;
+  font-weight: var(--fw-medium);
+}
+.chip-muted   { background: transparent; color: var(--gray-3); }
+.chip-accent  {
+  background: var(--accent-soft);
+  border-color: rgba(219, 53, 64, 0.25);
+  color: var(--accent);
+}
+.chip-ok    { background: rgba(94, 166, 114, 0.12); border-color: rgba(94, 166, 114, 0.25); color: var(--ok); }
+.chip-warn  { background: rgba(181, 138, 62, 0.12); border-color: rgba(181, 138, 62, 0.25); color: var(--warn); }
+.chip-fail  { background: rgba(194, 72, 72, 0.12);  border-color: rgba(194, 72, 72, 0.25);  color: var(--fail); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: var(--fw-semibold);
+  background: var(--accent);
+  color: var(--paper-3);
+  border-radius: 8px;
+}
+
+/* status dots — solid color only, NO glow, NO pulse */
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gray-3);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.dot-ok      { background: var(--ok); }
+.dot-warn    { background: var(--warn); }
+.dot-fail    { background: var(--fail); }
+.dot-info    { background: var(--info); }
+.dot-pending { background: var(--gray-3); }
+.dot-active  { background: var(--accent); }
+
+/* ============================================================
+ *  inputs
+ * ============================================================ */
+.input,
+.select,
+.textarea {
+  width: 100%;
+  padding: 6px var(--s-3);
+  background: rgba(0, 0, 0, 0.20);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--r-input);
+  color: var(--paper-1);
+  transition: border-color var(--tx-fast), background var(--tx-fast);
+}
+.input:hover,
+.select:hover,
+.textarea:hover { border-color: rgba(255, 255, 255, 0.14); }
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: rgba(0, 0, 0, 0.30);
+}
+.input::placeholder { color: var(--gray-3); }
+
+.label {
+  display: block;
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+  margin-bottom: var(--s-1);
+  letter-spacing: 0.02em;
+}
+
+/* toggle — clean, no spring */
+.toggle {
+  display: inline-flex;
+  width: 32px;
+  height: 18px;
+  position: relative;
+  cursor: pointer;
+}
+.toggle input { opacity: 0; width: 0; height: 0; }
+.toggle-track {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+  transition: background var(--tx-fast);
+}
+.toggle-track::before {
+  content: "";
+  position: absolute;
+  left: 2px; top: 2px;
+  width: 14px; height: 14px;
+  background: var(--paper-1);
+  border-radius: 50%;
+  transition: transform var(--tx-base);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+.toggle input:checked + .toggle-track { background: var(--accent); }
+.toggle input:checked + .toggle-track::before {
+  transform: translateX(14px);
+  background: var(--paper-3);
+}
+
+/* ============================================================
+ *  modal
+ * ============================================================ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  z-index: var(--z-modal-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fade-in var(--tx-base) both;
+}
+.modal {
+  width: min(440px, 90vw);
+  border-radius: var(--r-modal);
+  z-index: var(--z-modal);
+  overflow: hidden;
+  animation: scale-in var(--tx-base) both;
+}
+.modal-header {
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.modal-body {
+  padding: var(--s-5);
+  color: var(--paper-1);
+}
+.modal-footer {
+  padding: var(--s-3) var(--s-5);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  gap: var(--s-2);
+  justify-content: flex-end;
+}
+
+/* ============================================================
+ *  tooltip — delayed hover
+ * ============================================================ */
+[data-tooltip] { position: relative; }
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: calc(100% + var(--s-2));
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 4px var(--s-2);
+  background: rgba(10, 10, 13, 0.95);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--r-chip);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tx-fast);
+  transition-delay: 0ms;
+  z-index: var(--z-tooltip);
+  box-shadow: var(--shadow-sm);
+}
+[data-tooltip]:hover::after {
+  opacity: 1;
+  transition-delay: 350ms;
+}

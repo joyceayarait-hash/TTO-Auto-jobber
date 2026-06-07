@@ -1,0 +1,496 @@
+/* ============================================================
+ * pages.css — v4 app shell + page layouts
+ *
+ * Key pattern: each page = ONE big rounded glass-surface container.
+ * Inside, sections are divided by hairlines. Sections have subtle
+ * tonal/highlight differentiation on hover — NOT separate cards.
+ * ============================================================ */
+
+/* ============================================================
+ *  app shell
+ * ============================================================ */
+.app {
+  display: grid;
+  grid-template-columns: var(--rail-w) 1fr;
+  grid-template-rows: var(--topbar-h) 1fr var(--status-h);
+  grid-template-areas:
+    "topbar  topbar"
+    "rail    center"
+    "status  status";
+  height: 100vh;
+  width: 100vw;
+  position: relative;
+  z-index: 1;
+}
+
+/* ---- topbar ---------------------------------------------------- */
+.topbar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--s-3);
+  z-index: var(--z-topbar);
+  -webkit-app-region: drag;
+  position: relative;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.topbar .no-drag { -webkit-app-region: no-drag; }
+
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-caption);
+  color: var(--paper-1);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  padding-left: var(--s-1);
+}
+.topbar-brand-mark {
+  width: 14px; height: 14px;
+  border-radius: 4px;
+  background: var(--accent);
+  display: inline-block;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+}
+.topbar-status {
+  margin-left: var(--s-5);
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.topbar-spacer { flex: 1; }
+
+.topbar-actions { display: flex; align-items: center; gap: 2px; }
+.topbar-actions .btn-icon { color: var(--gray-3); }
+.topbar-actions .btn-icon:hover { color: var(--paper-1); }
+.topbar-divider {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.10);
+  margin: 0 var(--s-2);
+}
+.topbar-window-controls .btn-close:hover {
+  background: var(--accent);
+  color: var(--paper-3);
+}
+
+/* ---- left rail ------------------------------------------------- */
+.rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--s-3) 0;
+  z-index: var(--z-rail);
+  gap: var(--s-1);
+  position: relative;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+}
+.rail-spacer { flex: 1; }
+
+.rail-item {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  cursor: pointer;
+  color: var(--gray-3);
+  background: transparent;
+  transition: color var(--tx-fast), background var(--tx-fast);
+}
+.rail-item:hover {
+  color: var(--paper-1);
+  background: var(--glass-interactive-hover);
+}
+.rail-item i { font-size: 18px; }
+
+.rail-item.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.rail-item.active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+}
+.rail-item .badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+}
+
+/* ---- center workspace ---------------------------------------- */
+.center {
+  grid-area: center;
+  position: relative;
+  overflow: hidden;
+  padding: var(--s-4);
+}
+
+/* ============================================================
+ *  PAGE — single rounded surface; sections inside divided by lines
+ * ============================================================ */
+.page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: var(--border-card);
+  border-radius: var(--r-surface);
+  box-shadow: var(--shadow-md), var(--highlight-top);
+  overflow: hidden;
+  animation: fade-up var(--tx-base) both;
+}
+
+/* page header — first section inside the surface */
+.page-header {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 100%);
+}
+.page-header h1 {
+  font-size: var(--fs-h1);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+}
+.page-header .page-meta { font-size: var(--fs-caption); color: var(--gray-3); }
+.page-header-spacer { flex: 1; }
+
+/* section — NOT a card, just a region inside the surface, divided by
+ * hairline below it. Hover subtly tints background. */
+.section {
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  position: relative;
+  transition: background var(--tx-base);
+}
+.section:last-child { border-bottom: none; }
+
+/* alternating subtle tonal stripe — gives layer differentiation
+ * WITHOUT making them look like separate cards */
+.section.stripe { background: var(--bg-surface-stripe); }
+
+.section.interactive { cursor: pointer; }
+.section.interactive:hover { background: var(--bg-surface-hover); }
+
+.section-title {
+  font-size: var(--fs-h2);
+  font-weight: var(--fw-medium);
+  color: var(--paper-1);
+  margin-bottom: var(--s-3);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+/* section that should fill remaining vertical space + scroll inside */
+.section-fill {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+/* ---- status bar ----------------------------------------------- */
+.statusbar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--s-3);
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+  z-index: var(--z-status);
+  gap: var(--s-3);
+  position: relative;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.statusbar .sep { width: 1px; height: 12px; background: rgba(255, 255, 255, 0.10); }
+.statusbar-spacer { flex: 1; }
+.statusbar-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 2px var(--s-2);
+  border-radius: var(--r-chip);
+  transition: background var(--tx-fast), color var(--tx-fast);
+}
+.statusbar-item:hover {
+  background: var(--glass-interactive-hover);
+  color: var(--paper-1);
+}
+
+/* ============================================================
+ *  HOME page — sections inside the surface, hairline-divided
+ * ============================================================ */
+.home-pipeline {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.pipeline-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3) var(--s-3);
+  background: rgba(255, 255, 255, 0.015);
+  position: relative;
+  transition: background var(--tx-fast);
+}
+.pipeline-step:hover { background: rgba(255, 255, 255, 0.05); }
+
+.pipeline-step .step-num {
+  font-family: var(--font-mono);
+  color: var(--gray-3);
+  font-size: var(--fs-caption);
+  letter-spacing: 0.04em;
+}
+.pipeline-step .step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+}
+.pipeline-step .step-status {
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+}
+
+.pipeline-step.is-done {
+  background: linear-gradient(180deg, rgba(94, 166, 114, 0.05) 0%, transparent 100%);
+}
+.pipeline-step.is-active {
+  background: linear-gradient(180deg, var(--accent-soft) 0%, rgba(219, 53, 64, 0.02) 100%);
+}
+.pipeline-step.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}
+.pipeline-step.is-active .step-status { color: var(--accent); }
+.pipeline-step.is-blocked {
+  background: linear-gradient(180deg, rgba(181, 138, 62, 0.05) 0%, transparent 100%);
+}
+
+/* CTA section */
+.home-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-5) var(--s-5);
+  gap: var(--s-2);
+}
+.home-cta .btn-lg { min-width: 280px; justify-content: center; }
+.home-cta .btn-meta {
+  margin-top: var(--s-1);
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+}
+
+/* live log */
+.log-section { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; border-bottom: none; }
+.log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s-3) var(--s-5);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.log-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--s-3) var(--s-5);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  line-height: 1.7;
+}
+.log-line {
+  display: flex;
+  gap: var(--s-2);
+  padding: 1px 0;
+  border-radius: 3px;
+  transition: background var(--tx-fast);
+}
+.log-line:hover { background: rgba(255, 255, 255, 0.025); }
+.log-tag {
+  color: var(--gray-3);
+  flex-shrink: 0;
+  min-width: 64px;
+}
+.log-line.ok    .log-tag { color: var(--ok); }
+.log-line.warn  .log-tag { color: var(--warn); }
+.log-line.fail  .log-tag { color: var(--fail); }
+.log-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 11px;
+  background: var(--accent);
+  margin-left: 2px;
+  vertical-align: middle;
+  border-radius: 1px;
+  animation: blink 1s steps(2) infinite;
+}
+
+/* ============================================================
+ *  SETTINGS — takeover, OPAQUE background, left tab tree + right detail
+ * ============================================================ */
+.settings {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  height: 100%;
+  /* OPAQUE — solid background so home page underneath is NOT visible */
+  background: var(--bg-solid-1);
+  border: var(--border-card);
+  border-radius: var(--r-surface);
+  box-shadow: var(--shadow-lg), var(--highlight-top);
+  overflow: hidden;
+  animation: fade-up var(--tx-base) both;
+  position: relative;
+}
+.settings-nav {
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  padding: var(--s-4) var(--s-2);
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.18);
+}
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px var(--s-3);
+  font-size: var(--fs-body);
+  color: var(--paper-1);
+  cursor: pointer;
+  border-radius: var(--r-chip);
+  margin-bottom: 2px;
+  transition: background var(--tx-fast), color var(--tx-fast);
+}
+.settings-nav-item:hover { background: var(--glass-interactive-hover); }
+.settings-nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.settings-nav-item i { font-size: 15px; }
+
+.settings-detail {
+  padding: var(--s-5) var(--s-6);
+  overflow-y: auto;
+}
+
+/* settings section — same pattern as home: hairline-divided, no cards */
+.settings-section {
+  margin-bottom: var(--s-5);
+  padding-bottom: var(--s-4);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.settings-section:last-child { border-bottom: none; margin-bottom: 0; }
+
+.settings-section-title {
+  font-size: var(--fs-h2);
+  font-weight: var(--fw-semibold);
+  margin-bottom: var(--s-3);
+  color: var(--paper-1);
+  letter-spacing: -0.003em;
+}
+.settings-field {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: var(--s-4);
+  padding: var(--s-3) 0;
+  align-items: center;
+  border-radius: 6px;
+  transition: background var(--tx-fast);
+}
+.settings-field:hover { background: rgba(255, 255, 255, 0.02); }
+.settings-field-label { font-size: var(--fs-body); color: var(--paper-1); }
+.settings-field-help { font-size: var(--fs-caption); color: var(--gray-3); margin-top: 2px; }
+.settings-field-control { display: flex; align-items: center; gap: var(--s-2); }
+
+/* takeover layer covers the workspace */
+.takeover {
+  position: absolute;
+  inset: var(--s-4);
+  z-index: var(--z-takeover);
+  animation: fade-up var(--tx-base) both;
+}
+.takeover-close {
+  position: absolute;
+  top: var(--s-3);
+  right: var(--s-3);
+  z-index: 25;
+}
+
+/* ============================================================
+ *  TABLES — flat, hairline rows, no shadows
+ * ============================================================ */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-body);
+}
+.table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--ink-2);
+  padding: var(--s-3);
+  text-align: left;
+  font-size: 10px;
+  font-weight: var(--fw-semibold);
+  color: var(--gray-3);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.table tbody td {
+  padding: var(--s-3);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.table tbody tr { transition: background var(--tx-fast); }
+.table tbody tr:hover td { background: rgba(255, 255, 255, 0.03); }
+
+/* ============================================================
+ *  utility
+ * ============================================================ */
+.row { display: flex; align-items: center; }
+.row-between { display: flex; align-items: center; justify-content: space-between; }
+.col { display: flex; flex-direction: column; }
+.gap-1 { gap: var(--s-1); }
+.gap-2 { gap: var(--s-2); }
+.gap-3 { gap: var(--s-3); }
+.gap-4 { gap: var(--s-4); }
+.fill { flex: 1; }
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-6);
+  color: var(--gray-3);
+  font-size: var(--fs-body);
+  gap: var(--s-3);
+  text-align: center;
+}
+.empty-state i { font-size: 36px; color: var(--gray-2); }

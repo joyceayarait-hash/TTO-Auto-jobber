@@ -1,0 +1,24 @@
+<div class="modal-backdrop">
+  <div class="modal glass-modal">
+    <div class="modal-header">
+      <div class="row gap-3" style="align-items: center;">
+        <i class="ph ph-cursor-click" style="font-size: 24px; color: var(--warn);"></i>
+        <div class="col" style="gap: 2px;">
+          <div class="t-h1">需要你点一下</div>
+          <div class="t-caption">完成后回来点继续</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div id="modal-manual-msg" class="t-body">
+        点击合作 tab 上方的"更新时间"排序按钮,然后回来继续。
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="window.clearModal()">取消整批</button>
+      <button class="btn btn-primary" onclick="window.clearModal()">
+        <i class="ph ph-arrow-right"></i> 完成,继续
+      </button>
+    </div>
+  </div>
+</div>

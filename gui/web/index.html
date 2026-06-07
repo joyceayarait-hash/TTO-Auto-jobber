@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TikTok One Auto</title>
+
+  <!-- Inter (Latin) via Google Fonts CDN — variable, includes ligatures -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
+
+  <!-- Phosphor Icons (regular weight = rounded flat) -->
+  <link rel="stylesheet"
+        href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css" />
+
+  <!-- App stylesheets (?v= cache-buster — bump on every visual revision) -->
+  <link rel="stylesheet" href="css/tokens.css?v=5" />
+  <link rel="stylesheet" href="css/glass.css?v=5" />
+  <link rel="stylesheet" href="css/pages.css?v=5" />
+</head>
+<body>
+  <div class="app">
+
+    <!-- ===================== TOP BAR (32px) ===================== -->
+    <header class="topbar glass-chrome">
+      <div class="topbar-brand no-drag">
+        <span class="topbar-brand-mark"></span>
+        <span>TikTok One Auto</span>
+      </div>
+      <div class="topbar-status">
+        <span class="dot dot-pending" id="topbar-stage-dot"></span>
+        <span id="topbar-stage-text">idle</span>
+        <span class="sep" style="width:1px;height:10px;background:var(--gray-2);"></span>
+        <span id="topbar-time">14:23</span>
+      </div>
+
+      <div class="topbar-spacer"></div>
+
+      <div class="topbar-actions no-drag">
+        <button class="btn-icon" data-tooltip="设置 (Ctrl+,)" id="open-settings">
+          <i class="ph ph-gear-six"></i>
+        </button>
+        <button class="btn-icon" data-tooltip="帮助" id="open-help">
+          <i class="ph ph-question"></i>
+        </button>
+        <span class="topbar-divider"></span>
+        <div class="topbar-window-controls">
+          <button class="btn-icon" data-tooltip="最小化"><i class="ph ph-minus"></i></button>
+          <button class="btn-icon" data-tooltip="最大化"><i class="ph ph-square"></i></button>
+          <button class="btn-icon btn-close" data-tooltip="关闭"><i class="ph ph-x"></i></button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===================== LEFT RAIL (48px) ===================== -->
+    <aside class="rail glass-chrome">
+      <div class="rail-item active" data-page="home" data-tooltip="工作流">
+        <i class="ph ph-house"></i>
+      </div>
+      <div class="rail-item" data-page="review" data-tooltip="审核 (47)">
+        <i class="ph ph-clipboard-text"></i>
+        <span class="badge">47</span>
+      </div>
+      <div class="rail-item" data-page="history" data-tooltip="历史">
+        <i class="ph ph-clock-counter-clockwise"></i>
+      </div>
+      <div class="rail-item" data-page="pool" data-tooltip="达人池">
+        <i class="ph ph-users-three"></i>
+      </div>
+      <div class="rail-item" data-page="tracking" data-tooltip="跟踪表">
+        <i class="ph ph-table"></i>
+      </div>
+
+      <div class="rail-spacer"></div>
+    </aside>
+
+    <!-- ===================== CENTER WORKSPACE ===================== -->
+    <main class="center">
+      <div class="page" id="page-slot">
+        <!-- page partial injected by router.js -->
+      </div>
+      <!-- Settings takeover layer (mounted by router on demand) -->
+      <div id="takeover-slot"></div>
+    </main>
+
+    <!-- ===================== STATUS BAR (24px) ===================== -->
+    <footer class="statusbar glass-chrome">
+      <span class="statusbar-item">
+        <span class="dot dot-ok"></span>
+        <span>ready</span>
+      </span>
+      <span class="sep"></span>
+      <span class="statusbar-item">美 21</span>
+      <span class="statusbar-item">欧 6</span>
+      <span class="statusbar-item">其 20</span>
+      <span class="statusbar-item">总 47</span>
+      <div class="statusbar-spacer"></div>
+      <span class="statusbar-item">
+        <i class="ph ph-lightning"></i>
+        <span>今日 $0.04</span>
+      </span>
+      <span class="sep"></span>
+      <span class="statusbar-item">v0.5.5 · mockup</span>
+    </footer>
+  </div>
+
+  <!-- ===================== MODAL HOST ===================== -->
+  <div id="modal-host"></div>
+
+  <!-- ===================== SCRIPTS ===================== -->
+  <script src="js/bus.js?v=5"></script>
+  <script src="js/api.js?v=5"></script>
+  <script src="js/router.js?v=5"></script>
+
+  <script>
+    /* ------ wire up topbar + rail interactions (mock) ------ */
+    (() => {
+      // settings opens only from topbar gear
+      document.getElementById("open-settings").addEventListener("click", () => {
+        window.router.openSettings();
+      });
+
+      // help — placeholder popover
+      document.getElementById("open-help").addEventListener("click", () => {
+        showSimpleAlert("帮助", "文档:internal-wiki/tiktok-one-auto\n反馈:邮件 ops@example.com\n版本:v0.5.0");
+      });
+
+      // rail page-switching
+      document.querySelectorAll(".rail-item[data-page]").forEach(el => {
+        el.addEventListener("click", () => {
+          document.querySelectorAll(".rail-item").forEach(n => n.classList.remove("active"));
+          el.classList.add("active");
+          window.router.load(el.dataset.page);
+        });
+      });
+
+      // initial page
+      window.router.load("home");
+
+      // mock clock
+      function tick() {
+        const d = new Date();
+        const pad = n => String(n).padStart(2, "0");
+        document.getElementById("topbar-time").textContent =
+          `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+      tick();
+      setInterval(tick, 30 * 1000);
+    })();
+
+    /* ------ workflow demo: modal pop ------ */
+    (() => {
+      const host = () => document.getElementById("modal-host");
+      window.showModal = (html) => { host().innerHTML = html; };
+      window.clearModal = () => { host().innerHTML = ""; };
+      window.loadModal = async (name) => {
+        const r = await fetch(`modals/${name}.html`, { cache: "no-cache" });
+        return r.text();
+      };
+
+      window.bus.on("workflow:start", async () => {
+        const html = await window.loadModal("login-wait");
+        window.showModal(html);
+      });
+      window.bus.on("workflow:show-manual", async (msg) => {
+        const html = await window.loadModal("manual-confirm");
+        window.showModal(html);
+        const el = document.getElementById("modal-manual-msg");
+        if (el && msg) el.textContent = msg;
+      });
+    })();
+
+    /* tiny simple alert (used by help) */
+    function showSimpleAlert(title, body) {
+      window.showModal(`
+        <div class="modal-backdrop" onclick="this.remove()">
+          <div class="modal glass-modal" onclick="event.stopPropagation()">
+            <div class="modal-header"><div class="t-h1">${title}</div></div>
+            <div class="modal-body" style="white-space:pre-line">${body}</div>
+            <div class="modal-footer">
+              <button class="btn" onclick="window.clearModal()">关闭</button>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+    window.showSimpleAlert = showSimpleAlert;
+  </script>
+</body>
+</html>

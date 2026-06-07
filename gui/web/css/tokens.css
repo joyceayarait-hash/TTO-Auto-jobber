@@ -1,0 +1,276 @@
+/* ============================================================
+ * tokens.css — v4 refined design system
+ * Inspired by Linear / Arc / Raycast / Cron / Vercel.
+ *
+ * Principles:
+ *   - Restraint. No rainbow glows, no perpetual motion.
+ *   - Sections live inside ONE rounded container; divided by hairlines.
+ *     Differentiation via tonal shift + top highlight, NOT separate cards.
+ *   - Subtle depth via neutral layered shadows.
+ *   - Inter + refined Chinese fallback.
+ *   - Animations only on state change.
+ * ============================================================ */
+
+:root {
+  /* ---- ink ramp — neutral, slightly cool ---------------------- */
+  --ink-0: #08080B;
+  --ink-1: #0E0E12;
+  --ink-2: #14141A;
+  --ink-3: #1A1A21;
+  --ink-4: #22222B;
+  --ink-5: #2B2B35;
+
+  --gray-1: #353540;
+  --gray-2: #4A4A56;
+  --gray-3: #6E6E7C;
+  --gray-4: #93939F;
+
+  --paper-1: #E6E6EA;
+  --paper-2: #F4F4F7;
+  --paper-3: #FFFFFF;
+
+  /* accent: warm red, used SPARINGLY */
+  --accent: #DB3540;
+  --accent-hover: #E5444F;
+  --accent-press: #C42A35;
+  --accent-soft: rgba(219, 53, 64, 0.12);
+  --accent-soft-2: rgba(219, 53, 64, 0.18);
+  --accent-tint: rgba(219, 53, 64, 0.05);
+
+  /* status — desaturated, NO glow shadow */
+  --ok:   #5EA672;
+  --warn: #B58A3E;
+  --fail: #C24848;
+  --info: #6F8BB0;
+
+  /* ---- background ramp --------------------------------------- */
+  --bg-app: linear-gradient(180deg, var(--ink-0) 0%, var(--ink-1) 60%, var(--ink-1) 100%);
+
+  /* OUTER container — the page surface itself. Subtle glass tint.
+   * Sections inside this container use tonal tweaks, not separate cards. */
+  --bg-surface:        rgba(255, 255, 255, 0.025);
+  --bg-surface-stripe: rgba(255, 255, 255, 0.012);  /* alternate section tint */
+  --bg-surface-hover:  rgba(255, 255, 255, 0.04);
+  --bg-surface-accent: rgba(219, 53, 64, 0.05);
+
+  /* opaque variants — for takeover panels that MUST hide what's behind */
+  --bg-solid-1: var(--ink-2);
+  --bg-solid-2: var(--ink-3);
+
+  /* small interactive elements (buttons, chips, inputs) */
+  --glass-interactive:       rgba(255, 255, 255, 0.04);
+  --glass-interactive-hover: rgba(255, 255, 255, 0.075);
+
+  /* borders */
+  --border-soft:   1px solid rgba(255, 255, 255, 0.05);
+  --border-card:   1px solid rgba(255, 255, 255, 0.08);
+  --border-strong: 1px solid rgba(255, 255, 255, 0.14);
+
+  /* hairline — fades at edges, looks elegant */
+  --hairline-h:
+    linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.08) 15%, rgba(255, 255, 255, 0.08) 85%, transparent 100%);
+
+  /* highlight line — sits on top edge of a section to give "lit from above" feel */
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  /* ---- spacing ----------------------------------------------- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 28px;
+  --s-7: 40px;
+
+  /* ---- radii — sections live inside ONE rounded container ---- */
+  --r-chip:    6px;
+  --r-button:  8px;
+  --r-input:   8px;
+  --r-surface: 14px;     /* outer container (the "card without card feel") */
+  --r-modal:   16px;
+  --r-pill:    999px;
+
+  /* ---- type ramp --------------------------------------------- */
+  --fs-display: 22px;
+  --fs-h1:      16px;
+  --fs-h2:      13px;
+  --fs-body:    13px;
+  --fs-caption: 11px;
+  --fs-mono:    12px;
+
+  --fw-regular:  400;
+  --fw-medium:   500;
+  --fw-semibold: 600;
+
+  --lh-tight: 1.25;
+  --lh-body:  1.55;
+
+  /* Inter (Latin, loaded from Google Fonts in index.html) +
+   * PingFang SC / MiSans / HarmonyOS for Chinese (system fallback chain).
+   * On macOS this resolves to PingFang SC (rounded, refined).
+   * On Windows it falls through to MiSans (if installed) → HarmonyOS Sans →
+   * Microsoft YaHei UI. All are decent rounded sans-serifs. */
+  --font-sans:
+    "Inter", "Inter Variable",
+    "PingFang SC", "MiSans VF", "MiSans", "HarmonyOS Sans SC",
+    "Microsoft YaHei UI", "Microsoft YaHei",
+    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code",
+               Consolas, Menlo, monospace;
+
+  /* ---- chrome dimensions ------------------------------------- */
+  --topbar-h: 36px;
+  --rail-w:   52px;
+  --status-h: 26px;
+
+  /* ---- shadows — soft, neutral, NO colored glow except CTA --- */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25), 0 2px 6px rgba(0, 0, 0, 0.20);
+  --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.30), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.30), 0 16px 40px rgba(0, 0, 0, 0.45);
+  --shadow-xl: 0 8px 24px rgba(0, 0, 0, 0.35), 0 32px 80px rgba(0, 0, 0, 0.55);
+
+  /* CTA — soft red glow, STATIC */
+  --shadow-accent:
+    0 2px 6px rgba(219, 53, 64, 0.25),
+    0 6px 20px rgba(219, 53, 64, 0.15);
+  --shadow-accent-hover:
+    0 3px 10px rgba(219, 53, 64, 0.35),
+    0 10px 28px rgba(219, 53, 64, 0.22);
+
+  /* ---- transitions — Linear-style snappy ease-out ------------ */
+  --tx-fast: 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  --tx-base: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --tx-slow: 280ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ---- z layers ---------------------------------------------- */
+  --z-content: 1;
+  --z-rail:    10;
+  --z-topbar:  11;
+  --z-status:  10;
+  --z-takeover: 20;
+  --z-modal-backdrop: 100;
+  --z-modal:   101;
+  --z-tooltip: 200;
+}
+
+/* ============================================================
+ *  globals
+ * ============================================================ */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--paper-1);
+  background: var(--bg-app);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Inter ligatures + alt features */
+  font-feature-settings: "cv11" on, "ss01" on, "ss03" on, "calt" on;
+  text-rendering: optimizeLegibility;
+}
+
+body { background-attachment: fixed; }
+
+/* Static accent in top-right — gives chrome glass something to tint over.
+ * NO ANIMATION. */
+body::after {
+  content: "";
+  position: fixed;
+  top: -200px;
+  right: -150px;
+  width: 480px;
+  height: 480px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(219, 53, 64, 0.08) 0%, transparent 65%);
+  filter: blur(50px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+h1, h2, h3, h4, h5, h6, p { margin: 0; }
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  letter-spacing: inherit;
+}
+
+input, textarea, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+a {
+  color: var(--paper-2);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  transition: color var(--tx-fast), border-color var(--tx-fast);
+}
+a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.12); background-clip: padding-box; }
+
+/* ============================================================
+ *  typography utilities
+ * ============================================================ */
+.t-display { font-size: var(--fs-display); font-weight: var(--fw-semibold); letter-spacing: -0.015em; line-height: var(--lh-tight); }
+.t-h1      { font-size: var(--fs-h1);      font-weight: var(--fw-semibold); letter-spacing: -0.01em; line-height: var(--lh-tight); }
+.t-h2      { font-size: var(--fs-h2);      font-weight: var(--fw-medium); letter-spacing: -0.003em; }
+.t-body    { font-size: var(--fs-body);    font-weight: var(--fw-regular); }
+.t-caption { font-size: var(--fs-caption); font-weight: var(--fw-regular); letter-spacing: 0.02em; color: var(--gray-3); }
+.t-mono    { font-family: var(--font-mono); font-size: var(--fs-mono); }
+
+.t-muted   { color: var(--gray-3); }
+.t-accent  { color: var(--accent); }
+.t-ok      { color: var(--ok); }
+.t-warn    { color: var(--warn); }
+.t-fail    { color: var(--fail); }
+
+/* ============================================================
+ *  animations — ENTRANCE only, NO perpetual motion
+ * ============================================================ */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes scale-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes blink {
+  50% { opacity: 0.3; }
+}

@@ -1,0 +1,27 @@
+<div class="modal-backdrop">
+  <div class="modal glass-modal">
+    <div class="modal-header">
+      <div class="row gap-3" style="align-items: center;">
+        <i class="ph ph-shield-check" style="font-size: 24px; color: var(--accent);"></i>
+        <div class="col" style="gap: 2px;">
+          <div class="t-h1">等待登录 TikTok One</div>
+          <div class="t-caption">浏览器已打开 · 完成登录后继续</div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-body">
+      <ol style="padding-left: var(--s-4); margin: 0; line-height: 1.8;">
+        <li>切到刚弹出的 Chromium 窗口</li>
+        <li>登录你的 TikTok One 账号</li>
+        <li>等"等待回复" tab 列表加载完</li>
+        <li>回到此窗口点 <strong>继续</strong></li>
+      </ol>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="window.clearModal()">取消</button>
+      <button class="btn btn-primary" onclick="window.clearModal()">
+        <i class="ph ph-arrow-right"></i> 继续
+      </button>
+    </div>
+  </div>
+</div>
