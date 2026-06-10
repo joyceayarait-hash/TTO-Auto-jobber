@@ -1,0 +1,348 @@
+"""Background worker thread for running business pipelines from the GUI.
+
+G.2c: full pipeline orchestration — scrape → review (inline GUI table) →
+process → invite. Fill is excluded from auto-pipeline because it needs a
+tracking xlsx path; it stays a button-triggered op on the Tracking page.
+
+Architecture:
+- Main thread runs PyWebView event loop.
+- Each workflow run spawns a fresh worker `threading.Thread`.
+- sync_playwright is created/used on that thread (single-thread ownership).
+- Progress + state pushed to JS via `window.evaluate_js("window.bus.emit(...)")`.
+- Blocking modals (login, manual-step, review) use `threading.Event`:
+  worker emits `workflow:show-*`, waits on Event;
+  JS calls `api.confirm_*` / `api.submit_review` which sets the Event;
+  worker unblocks and continues.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+_window = None
+
+# single-run-at-a-time state
+_worker_thread: threading.Thread | None = None
+_login_event: threading.Event | None = None
+_manual_event: threading.Event | None = None
+_review_event: threading.Event | None = None
+_review_payload: dict[str, Any] = {}
+_cancel_event: threading.Event | None = None
+
+
+def bind_window(window) -> None:
+    global _window
+    _window = window
+
+
+def emit(event: str, data: Any = None) -> None:
+    if _window is None:
+        return
+    try:
+        payload = json.dumps(data if data is not None else {}, ensure_ascii=False, default=str)
+        js = f"window.bus && window.bus.emit({json.dumps(event)}, {payload})"
+        _window.evaluate_js(js)
+    except Exception:
+        pass
+
+
+# ---------- public bridge surface --------------------------------------------
+
+def start_scrape() -> dict:
+    return _start_thread(_run_scrape, name="scrape")
+
+
+def start_full_pipeline() -> dict:
+    return _start_thread(_run_full_pipeline, name="full")
+
+
+def confirm_login() -> dict:
+    if _login_event is not None:
+        _login_event.set()
+    return {"ok": True}
+
+
+def confirm_manual() -> dict:
+    if _manual_event is not None:
+        _manual_event.set()
+    return {"ok": True}
+
+
+def submit_review(decisions: list[str]) -> dict:
+    """JS calls api.submit_review(decisions) where decisions is a list of
+    'accept' | 'reject' | 'skip' indexed by review row position."""
+    global _review_payload
+    _review_payload = {"decisions": list(decisions or [])}
+    if _review_event is not None:
+        _review_event.set()
+    return {"ok": True, "count": len(decisions or [])}
+
+
+def cancel_run() -> dict:
+    if _cancel_event is not None:
+        _cancel_event.set()
+    # also unblock any pending modal so the worker can exit cleanly
+    for ev in (_login_event, _manual_event, _review_event):
+        if ev is not None:
+            ev.set()
+    return {"cancelled": True}
+
+
+def is_running() -> bool:
+    return _worker_thread is not None and _worker_thread.is_alive()
+
+
+def _start_thread(target, name: str) -> dict:
+    global _worker_thread, _cancel_event
+    if _worker_thread is not None and _worker_thread.is_alive():
+        return {"started": False, "reason": "already running"}
+    _cancel_event = threading.Event()
+    _worker_thread = threading.Thread(target=target, name=f"workflow-{name}", daemon=True)
+    _worker_thread.start()
+    return {"started": True}
+
+
+# ---------- callback adapters ------------------------------------------------
+
+def _progress_factory(default_tag: str):
+    def cb(msg: str) -> None:
+        line = str(msg).rstrip("\n")
+        tag = _detect_tag(line) or default_tag
+        emit("workflow:log", {"tag": tag, "line": line, "level": _detect_level(line)})
+    return cb
+
+
+def _on_login_ready() -> None:
+    global _login_event
+    _login_event = threading.Event()
+    emit("workflow:show-login", {})
+    emit("workflow:log", {"tag": "login", "line": "Waiting for you to log in...", "level": "info"})
+    _login_event.wait()
+    _login_event = None
+    emit("workflow:log", {"tag": "login", "line": "Login confirmed.", "level": "ok"})
+
+
+def _on_manual_step(message: str) -> None:
+    global _manual_event
+    _manual_event = threading.Event()
+    emit("workflow:show-manual", {"text": str(message)})
+    emit("workflow:log", {"tag": "manual", "line": f"Waiting: {message}", "level": "warn"})
+    _manual_event.wait()
+    _manual_event = None
+    emit("workflow:log", {"tag": "manual", "line": "Manual step confirmed.", "level": "ok"})
+
+
+# ---------- pipeline stages --------------------------------------------------
+
+def _run_scrape() -> None:
+    """Single-stage: just scrape. Kept for testing isolation."""
+    from tiktok_auto import config
+    from tiktok_auto.scrape import scrape_pending
+
+    started_at = datetime.now()
+    try:
+        emit("workflow:started", {"ts": started_at.isoformat(timespec="seconds")})
+        emit("workflow:stage", {"stage": "scrape", "status": "running"})
+        cfg = config.load_runtime_config()
+        scrape_pending(
+            cfg,
+            on_progress=_progress_factory("scrape"),
+            on_login_ready=_on_login_ready,
+        )
+        elapsed = (datetime.now() - started_at).total_seconds()
+        emit("workflow:stage", {"stage": "scrape", "status": "done"})
+        emit("workflow:done", {"stage": "scrape", "duration_sec": round(elapsed, 1)})
+    except Exception as exc:
+        emit("workflow:stage", {"stage": "scrape", "status": "failed"})
+        emit("workflow:failed", {
+            "stage": "scrape", "error": str(exc), "traceback": traceback.format_exc(),
+        })
+
+
+def _run_full_pipeline() -> None:
+    """Full pipeline: scrape → review (inline UI) → process → invite.
+    Fill is skipped (it's a separate op needing tracking xlsx selection)."""
+    global _review_event, _review_payload
+    from tiktok_auto import config, history, io_excel, paths as auto_paths
+    from tiktok_auto.match import build_today_plans, load_creator_pool
+    from tiktok_auto.models import Assignment, ReviewedOrder
+    from tiktok_auto.scrape import process_decisions, process_invites, scrape_pending
+
+    started_at = datetime.now()
+    try:
+        emit("workflow:started", {"ts": started_at.isoformat(timespec="seconds")})
+        cfg = config.load_runtime_config()
+        progress = _progress_factory
+
+        # ----- STAGE 1: SCRAPE ----------------------------------------------
+        emit("workflow:stage", {"stage": "scrape", "status": "running"})
+        orders_path = scrape_pending(
+            cfg,
+            on_progress=progress("scrape"),
+            on_login_ready=_on_login_ready,
+        )
+        with open(orders_path, encoding="utf-8") as f:
+            orders = json.load(f)
+        emit("workflow:stage", {"stage": "scrape", "status": "done"})
+        emit("workflow:log", {"tag": "scrape", "line": f"Wrote {orders_path.name} · {len(orders)} orders", "level": "ok"})
+
+        if not orders:
+            emit("workflow:log", {"tag": "run", "line": "No orders today. Pipeline complete.", "level": "info"})
+            emit("workflow:done", {"stage": "full", "duration_sec": round((datetime.now() - started_at).total_seconds(), 1)})
+            return
+
+        # ----- STAGE 2: REVIEW (GUI-inline) ---------------------------------
+        emit("workflow:stage", {"stage": "review", "status": "running"})
+        history_db = auto_paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+        )
+        review_rows = [io_excel._order_to_review_row(o, history_db) for o in orders]
+
+        _review_event = threading.Event()
+        _review_payload = {}
+        emit("workflow:show-review", {"rows": review_rows, "count": len(review_rows)})
+        emit("workflow:log", {"tag": "review", "line": f"{len(review_rows)} orders awaiting Y/N...", "level": "info"})
+        _review_event.wait()
+        decisions: list[str] = _review_payload.get("decisions") or []
+        _review_event = None
+        if _cancel_event is not None and _cancel_event.is_set():
+            emit("workflow:log", {"tag": "run", "line": "Cancelled at review.", "level": "warn"})
+            return
+
+        # build ReviewedOrder objects, preserving region + labels for process
+        reviewed: list[ReviewedOrder] = []
+        labels_by_name: dict[str, dict] = {}
+        for i, order in enumerate(orders):
+            decision = (decisions[i] if i < len(decisions) else "skip") or "skip"
+            if decision not in ("accept", "reject", "skip"):
+                decision = "skip"
+            pname = io_excel._resolve_project_name(order)
+            brand = io_excel._resolve_brand(order)
+            raw = {
+                "项目名": pname,
+                "品牌": brand,
+                "region": str(order.get("_region_slug") or ""),
+            }
+            reviewed.append(ReviewedOrder(
+                project_name=pname, brand=brand, decision=decision, notes="", raw=raw,
+            ))
+            labels_by_name[pname] = (order.get("_labels") or {})
+
+        n_acc = sum(1 for r in reviewed if r.decision == "accept")
+        n_rej = sum(1 for r in reviewed if r.decision == "reject")
+        emit("workflow:stage", {"stage": "review", "status": "done"})
+        emit("workflow:log", {"tag": "review", "line": f"Decisions: {n_acc} accept / {n_rej} reject / {len(reviewed) - n_acc - n_rej} skip", "level": "ok"})
+
+        if n_acc == 0 and n_rej == 0:
+            emit("workflow:log", {"tag": "run", "line": "Nothing to process (no accepts/rejects). Stopping.", "level": "info"})
+            emit("workflow:done", {"stage": "full", "duration_sec": round((datetime.now() - started_at).total_seconds(), 1)})
+            return
+
+        # ----- STAGE 3: PROCESS --------------------------------------------
+        emit("workflow:stage", {"stage": "process", "status": "running"})
+        results = process_decisions(
+            reviewed, cfg,
+            on_progress=progress("process"),
+            on_login_ready=_on_login_ready,
+            on_manual_step=_on_manual_step,
+            labels_by_name=labels_by_name,
+        )
+
+        # write collection xlsx + history
+        accepted_results = [
+            r for r in results if r.status in ("accepted", "matched", "matched_no_detail")
+        ]
+        accepted_dir = auto_paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+        )
+        month_xlsx = accepted_dir / f"{datetime.now().strftime('%Y-%m')}-accepted.xlsx"
+        if accepted_results:
+            io_excel.append_to_collection(accepted_results, month_xlsx)
+        history.init_db(history_db)
+        for r in results:
+            if r.accepted_at is None:
+                continue
+            history.record_assignment(history_db, Assignment(
+                project_name=r.reviewed.project_name,
+                accepted_at=r.accepted_at,
+                status=r.status,
+                project_id=r.project_id,
+            ))
+        emit("workflow:stage", {"stage": "process", "status": "done"})
+        emit("workflow:log", {"tag": "process", "line": f"Accepted: {len(accepted_results)}. Collection: {month_xlsx.name}", "level": "ok"})
+
+        # ----- STAGE 4: INVITE ---------------------------------------------
+        if not accepted_results:
+            emit("workflow:log", {"tag": "invite", "line": "No accepts today — skipping invite.", "level": "info"})
+        else:
+            try:
+                emit("workflow:stage", {"stage": "invite", "status": "running"})
+                creators_xlsx = auto_paths.resolve_from_root(
+                    (cfg.get("paths") or {}).get("creators_db") or "data/creators.xlsx"
+                )
+                invite_cfg = cfg.get("invite") or {}
+                sheet_to_country = invite_cfg.get("creator_sheets") or {}
+                pool = load_creator_pool(creators_xlsx, sheet_to_country, on_progress=progress("invite"))
+                # collection rows from THIS month, filtered to today
+                import pandas as pd
+                if month_xlsx.exists():
+                    df = pd.read_excel(month_xlsx, sheet_name="accepted")
+                    collection_rows = df.to_dict("records")
+                else:
+                    collection_rows = []
+                plans = build_today_plans(
+                    collection_rows, pool, history_db, invite_cfg,
+                    on_progress=progress("invite"),
+                )
+                if any(p.all_picks or p.quota_remaining > 0 for p in plans):
+                    process_invites(
+                        plans, cfg, history_db,
+                        on_progress=progress("invite"),
+                        on_login_ready=_on_login_ready,
+                        on_manual_step=_on_manual_step,
+                    )
+                    counts: dict[str, int] = {}
+                    for p in plans:
+                        for s in p.creator_status.values():
+                            counts[s] = counts.get(s, 0) + 1
+                    summary = ", ".join(f"{k}={v}" for k, v in counts.items())
+                    emit("workflow:log", {"tag": "invite", "line": f"Status: {summary}", "level": "ok"})
+                else:
+                    emit("workflow:log", {"tag": "invite", "line": "No actionable plans.", "level": "info"})
+                emit("workflow:stage", {"stage": "invite", "status": "done"})
+            except Exception as inv_exc:
+                emit("workflow:stage", {"stage": "invite", "status": "failed"})
+                emit("workflow:log", {"tag": "invite", "line": f"Invite stage failed: {inv_exc}", "level": "fail"})
+                # do not propagate — process already succeeded
+
+        # ----- DONE --------------------------------------------------------
+        elapsed = round((datetime.now() - started_at).total_seconds(), 1)
+        emit("workflow:log", {"tag": "run", "line": f"Pipeline complete in {elapsed}s. Fill tracking from the Tracking page.", "level": "ok"})
+        emit("workflow:done", {"stage": "full", "duration_sec": elapsed})
+    except Exception as exc:
+        emit("workflow:failed", {
+            "stage": "full", "error": str(exc), "traceback": traceback.format_exc(),
+        })
+
+
+# ---------- helpers ----------------------------------------------------------
+
+def _detect_tag(line: str) -> str:
+    if line.startswith("[") and "]" in line[:24]:
+        return line[1:line.index("]")]
+    return ""
+
+
+def _detect_level(line: str) -> str:
+    upper = line.upper()
+    if " FAIL" in upper or "ERROR" in upper or "ABORT" in upper:
+        return "fail"
+    if "WARN" in upper:
+        return "warn"
+    if " OK " in line or line.startswith("OK ") or " captured" in line or " stabilized" in line:
+        return "ok"
+    return "info"

@@ -9,7 +9,20 @@
  *   - Subtle depth via neutral layered shadows.
  *   - Inter + refined Chinese fallback.
  *   - Animations only on state change.
+ *
+ * Local-first: NO CDN. Inter font bundled locally (gui/web/fonts/),
+ * icons bundled locally (gui/web/icons/phosphor/). Works offline.
  * ============================================================ */
+
+/* ---- Inter (variable, local) — single file covers 100-900 weights */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: url("../fonts/Inter-Variable.woff2") format("woff2-variations"),
+       url("../fonts/Inter-Variable.woff2") format("woff2");
+}
 
 :root {
   /* ---- ink ramp — neutral, slightly cool ---------------------- */

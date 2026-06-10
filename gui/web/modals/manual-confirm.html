@@ -11,14 +11,28 @@
     </div>
     <div class="modal-body">
       <div id="modal-manual-msg" class="t-body">
-        点击合作 tab 上方的"更新时间"排序按钮,然后回来继续。
+        请在浏览器里完成提示操作,然后回来继续。
       </div>
     </div>
     <div class="modal-footer">
-      <button class="btn" onclick="window.clearModal()">取消整批</button>
-      <button class="btn btn-primary" onclick="window.clearModal()">
+      <button class="btn" id="manual-cancel-btn">取消整批</button>
+      <button class="btn btn-primary" id="manual-continue-btn">
         <i class="ph ph-arrow-right"></i> 完成,继续
       </button>
     </div>
   </div>
 </div>
+
+<script>
+  (() => {
+    const api = window.pywebview && window.pywebview.api;
+    document.getElementById("manual-continue-btn")?.addEventListener("click", () => {
+      if (api && api.confirm_manual) api.confirm_manual();
+      window.clearModal();
+    });
+    document.getElementById("manual-cancel-btn")?.addEventListener("click", () => {
+      if (api && api.cancel_run) api.cancel_run();
+      window.clearModal();
+    });
+  })();
+</script>

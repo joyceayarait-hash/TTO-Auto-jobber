@@ -14,10 +14,12 @@ dependencies = [
     "anthropic>=0.40",
     "openai>=1.50",
     "beautifulsoup4>=4.12",
+    "pywebview>=5.3",
 ]
 
 [project.scripts]
 tiktok = "tiktok_auto.cli:cli"
+tiktok-gui = "gui.app:main"
 
 [dependency-groups]
 dev = [
@@ -30,7 +32,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/tiktok_auto"]
+packages = ["src/tiktok_auto", "gui"]
 
 [tool.ruff]
 line-length = 100

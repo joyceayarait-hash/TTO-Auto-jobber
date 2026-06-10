@@ -5,7 +5,7 @@
         <i class="ph ph-shield-check" style="font-size: 24px; color: var(--accent);"></i>
         <div class="col" style="gap: 2px;">
           <div class="t-h1">等待登录 TikTok One</div>
-          <div class="t-caption">浏览器已打开 · 完成登录后继续</div>
+          <div class="t-caption">浏览器已打开 · 完成登录后回此处继续</div>
         </div>
       </div>
     </div>
@@ -18,10 +18,24 @@
       </ol>
     </div>
     <div class="modal-footer">
-      <button class="btn" onclick="window.clearModal()">取消</button>
-      <button class="btn btn-primary" onclick="window.clearModal()">
+      <button class="btn" id="login-cancel-btn">取消</button>
+      <button class="btn btn-primary" id="login-continue-btn">
         <i class="ph ph-arrow-right"></i> 继续
       </button>
     </div>
   </div>
 </div>
+
+<script>
+  (() => {
+    const api = window.pywebview && window.pywebview.api;
+    document.getElementById("login-continue-btn")?.addEventListener("click", () => {
+      if (api && api.confirm_login) api.confirm_login();
+      window.clearModal();
+    });
+    document.getElementById("login-cancel-btn")?.addEventListener("click", () => {
+      if (api && api.cancel_run) api.cancel_run();
+      window.clearModal();
+    });
+  })();
+</script>

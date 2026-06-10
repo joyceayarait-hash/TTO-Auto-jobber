@@ -1,56 +1,55 @@
 <!-- ============================================================
      HOME — workflow-only, three sections, hairline separated.
-     No stat cards, no recent-files chips. Just the pipeline.
      ============================================================ -->
 <div class="page-header">
   <h1>今日工作流</h1>
   <span class="page-meta">· 2026-06-07</span>
   <div class="page-header-spacer"></div>
-  <span class="chip chip-muted">
-    <span class="dot dot-warn"></span>
-    <span>等待人工审核</span>
+  <span class="chip chip-muted" id="home-state-chip">
+    <span class="dot dot-pending"></span>
+    <span>idle</span>
   </span>
 </div>
 
 <!-- ============ Section 1: pipeline ============ -->
 <div class="section">
   <div class="home-pipeline">
-    <div class="pipeline-step is-done">
+    <div class="pipeline-step" data-stage="scrape">
       <span class="step-num">01</span>
       <div class="step-head">
-        <span class="dot dot-ok"></span>
+        <span class="dot"></span>
         <span>Scrape</span>
       </div>
-      <span class="step-status">✓ 47 单 · 1m 42s</span>
+      <span class="step-status">待开始</span>
     </div>
-    <div class="pipeline-step is-blocked is-active">
+    <div class="pipeline-step" data-stage="review">
       <span class="step-num">02</span>
       <div class="step-head">
         <span class="dot"></span>
         <span>Review</span>
       </div>
-      <span class="step-status">⏸ 等待 Y/N · 0/47</span>
+      <span class="step-status">待开始</span>
     </div>
-    <div class="pipeline-step">
+    <div class="pipeline-step" data-stage="process">
       <span class="step-num">03</span>
       <div class="step-head">
-        <span class="dot dot-pending"></span>
+        <span class="dot"></span>
         <span>Process</span>
       </div>
       <span class="step-status">待开始</span>
     </div>
-    <div class="pipeline-step">
+    <div class="pipeline-step" data-stage="invite">
       <span class="step-num">04</span>
       <div class="step-head">
-        <span class="dot dot-pending"></span>
+        <span class="dot"></span>
         <span>Invite</span>
       </div>
       <span class="step-status">待开始</span>
     </div>
-    <div class="pipeline-step">
+    <div class="pipeline-step" data-stage="fill">
       <span class="step-num">05</span>
       <div class="step-head">
-        <span class="dot dot-pending"></span>
+        <span class="dot"></span>
         <span>Fill</span>
       </div>
       <span class="step-status">待开始</span>
@@ -64,7 +63,7 @@
     <i class="ph ph-play-fill"></i>
     <span>开始今日工作流</span>
   </button>
-  <div class="btn-meta">浏览器登录 + 审核 Y/N 之外全自动 · Ctrl+R</div>
+  <div class="btn-meta">scrape → 审核 Y/N → process → invite · 跟踪表同步在 Tracking 页</div>
 </div>
 
 <!-- ============ Section 3: live log (fills) ============ -->
@@ -72,34 +71,79 @@
   <div class="log-head">
     <div class="t-h2">实时日志</div>
     <div class="row gap-2">
-      <span class="chip">
-        <span class="dot dot-active"></span>
-        <span>running</span>
+      <span class="chip" id="log-state-chip">
+        <span class="dot dot-pending"></span>
+        <span>idle</span>
       </span>
-      <button class="btn btn-sm">
-        <i class="ph ph-download-simple"></i>
-        <span>导出</span>
+      <button class="btn btn-sm" id="log-clear-btn">
+        <i class="ph ph-broom"></i>
+        <span>清空</span>
       </button>
     </div>
   </div>
-  <div class="log-body">
-    <div class="log-line ok"><span class="log-tag">[scrape]</span><span>Will scrape 3 region(s): ['美区', '欧洲', '其他']</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>Region 美区 page 1: row count stabilized at 21.</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>Region 美区 page 1: 21 total / 20 data rows.</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>[p1 1/20] OK NewsBreak Test - Spark (labels: 16)</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>[p1 2/20] OK tantan - Global Dating App (labels: 16)</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>[p1 3/20] OK Clash of Critters-spark (labels: 16)</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>[p2 7/7] OK Arrow Exit 2 (labels: 16)</span></div>
-    <div class="log-line ok"><span class="log-tag">[scrape]</span><span>Region 美区: 27 orders captured across 2 page(s).</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>Region 欧洲 page 1: 6 data rows.</span></div>
-    <div class="log-line"><span class="log-tag">[scrape]</span><span>Region 其他 page 1: 20 data rows.</span></div>
-    <div class="log-line ok"><span class="log-tag">[enrich]</span><span>Translating + classifying 47 orders...</span></div>
-    <div class="log-line"><span class="log-tag">[review]</span><span>47 orders ready — awaiting Y/N decisions...<span class="log-cursor"></span></span></div>
-  </div>
+  <div class="log-body" id="log-body"></div>
 </div>
 
 <script>
-  document.getElementById("cta-run")?.addEventListener("click", () => {
-    window.bus.emit("workflow:start");
+  /* CTA click → start full pipeline (scrape → review → process → invite). */
+  document.getElementById("cta-run")?.addEventListener("click", async () => {
+    const api = window.pywebview && window.pywebview.api;
+    if (api && api.run_full_pipeline) {
+      const result = await api.run_full_pipeline();
+      if (result && !result.started) {
+        window.showSimpleAlert?.("提示", `工作流已在运行: ${result.reason || ""}`);
+      }
+    } else {
+      // browser preview — show login modal as demo
+      const html = await window.loadModal("login-wait");
+      window.showModal(html);
+    }
+  });
+
+  /* Clear log button */
+  document.getElementById("log-clear-btn")?.addEventListener("click", () => {
+    window.appState.logLines = [];
+    const body = document.getElementById("log-body");
+    if (body) body.innerHTML = "";
+  });
+
+  /* Replay buffered log + sync state chip when Home page mounts. */
+  (function syncState() {
+    window.replayLog?.();
+    const chip = document.getElementById("home-state-chip");
+    const logChip = document.getElementById("log-state-chip");
+    if (window.appState.running) {
+      chip.innerHTML = '<span class="dot dot-active"></span><span>running</span>';
+      logChip.innerHTML = '<span class="dot dot-active"></span><span>running</span>';
+    }
+    // re-apply pipeline state from appState
+    if (window.appState.stage && window.appState.stageStatus) {
+      const el = document.querySelector(`.pipeline-step[data-stage="${window.appState.stage}"]`);
+      if (el) {
+        if (window.appState.stageStatus === "running") el.classList.add("is-active");
+        if (window.appState.stageStatus === "done") el.classList.add("is-done");
+        if (window.appState.stageStatus === "failed") el.classList.add("is-blocked");
+      }
+    }
+  })();
+
+  /* Subscribe to workflow:started to flip the chip immediately on this page. */
+  window.bus.on("workflow:started", () => {
+    document.getElementById("home-state-chip").innerHTML =
+      '<span class="dot dot-active"></span><span>running</span>';
+    document.getElementById("log-state-chip").innerHTML =
+      '<span class="dot dot-active"></span><span>running</span>';
+  });
+  window.bus.on("workflow:done", () => {
+    document.getElementById("home-state-chip").innerHTML =
+      '<span class="dot dot-ok"></span><span>done</span>';
+    document.getElementById("log-state-chip").innerHTML =
+      '<span class="dot dot-ok"></span><span>done</span>';
+  });
+  window.bus.on("workflow:failed", () => {
+    document.getElementById("home-state-chip").innerHTML =
+      '<span class="dot dot-fail"></span><span>failed</span>';
+    document.getElementById("log-state-chip").innerHTML =
+      '<span class="dot dot-fail"></span><span>failed</span>';
   });
 </script>
