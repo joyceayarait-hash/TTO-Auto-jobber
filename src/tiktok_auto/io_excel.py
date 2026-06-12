@@ -349,6 +349,8 @@ class FillReport:
     skipped_no_id: int = 0
     backup_path: Path | None = None
     warnings: list[str] = field(default_factory=list)
+    # per-row detail for GUI diff preview: {"action": "update"|"add", "pk": str, "name": str}
+    rows: list[dict] = field(default_factory=list)
 
 
 class FillError(Exception):
@@ -481,11 +483,14 @@ def fill_tracking_sheet(
             else:
                 cell.value = value
 
+        row_name = str(row.get("项目名") or "")
         if is_update:
             report.updated += 1
+            report.rows.append({"action": "update", "pk": pk, "name": row_name})
             log(f"UPDATE row {target_row} pk={pk}")
         else:
             report.added += 1
+            report.rows.append({"action": "add", "pk": pk, "name": row_name})
             log(f"ADD    row {target_row} pk={pk}")
 
     if dry_run:

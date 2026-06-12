@@ -194,6 +194,13 @@ def _run_full_pipeline() -> None:
         emit("workflow:stage", {"stage": "scrape", "status": "done"})
         _log("scrape", f"Wrote {orders_path.name} · {len(orders)} orders", "ok")
 
+        # structured summary for the ① scrape stage panel + status bar
+        by_region: dict[str, int] = {}
+        for o in orders:
+            region = str(o.get("_region_display") or o.get("_region_slug") or "?")
+            by_region[region] = by_region.get(region, 0) + 1
+        emit("scrape:summary", {"total": len(orders), "by_region": by_region})
+
         if not orders:
             _log("run", "No orders today. Pipeline complete.", "info")
             elapsed = round((datetime.now() - started_at).total_seconds(), 1)
@@ -295,6 +302,21 @@ def _run_full_pipeline() -> None:
         emit("workflow:stage", {"stage": "process", "status": "done"})
         _log("process", f"Accepted: {len(accepted_results)}. Collection: {month_xlsx.name}", "ok")
 
+        # structured summary for the ③ process stage panel
+        status_counts: dict[str, int] = {}
+        for r in results:
+            status_counts[r.status] = status_counts.get(r.status, 0) + 1
+        emit("process:summary", {
+            "counts": status_counts,
+            "accepted": [
+                {"name": r.reviewed.project_name,
+                 "brand": r.reviewed.brand,
+                 "project_id": r.project_id or ""}
+                for r in accepted_results
+            ],
+            "collection": month_xlsx.name,
+        })
+
         # ----- STAGE 4: INVITE ---------------------------------------------
         if not accepted_results:
             _log("invite", "No accepts today — skipping invite.", "info")
@@ -370,8 +392,26 @@ def _invite_stage(cfg: dict, history_db) -> None:
         summary = ", ".join(f"{k}={v}" for k, v in counts.items())
         _log("invite", f"Status: {summary}", "ok")
     else:
+        counts = {}
         _log("invite", "No actionable plans (no projects accepted today, "
                        "or all quotas already filled).", "info")
+
+    # structured summary for the ④ invite stage panel
+    emit("invite:summary", {
+        "counts": counts,
+        "projects": [
+            {
+                "name": p.project_name,
+                "quota": p.quota_remaining,
+                "invited": sum(
+                    1 for s in p.creator_status.values()
+                    if s == "invited" or s.startswith("invited:")
+                ),
+                "skipped_reason": p.skipped_reason,
+            }
+            for p in plans
+        ],
+    })
     emit("workflow:stage", {"stage": "invite", "status": "done"})
 
 

@@ -1,0 +1,221 @@
+<!-- ⑤ 同步 — fill 跟踪表:选表 → dry-run diff → 确认写入
+     pipeline 完成时自动 dry-run(appState.pendingAutoFill) -->
+<div class="panel-toolbar">
+  <span class="panel-meta">把已接项目同步进你自己维护的表</span>
+  <div class="panel-toolbar-spacer"></div>
+  <span class="chip chip-muted"><i class="ph ph-shield-check"></i> 写入前自动备份</span>
+</div>
+
+<!-- step 1: choose tracking file -->
+<div class="section">
+  <div class="section-title">
+    <i class="ph ph-file-xls"></i>
+    <span>① 选择跟踪表</span>
+  </div>
+  <div class="row gap-3">
+    <input class="input" id="trk-path"
+           placeholder="选择你自己维护的跟踪表(含 项目名称/邀请日期/品牌名称 等列),不是工具的收集表"
+           readonly />
+    <button class="btn" id="trk-browse"><i class="ph ph-folder-open"></i> 浏览</button>
+  </div>
+  <div class="t-caption" style="margin-top: var(--s-2);" id="trk-path-meta"></div>
+</div>
+
+<!-- step 2: dry-run -->
+<div class="section">
+  <div class="row-between" style="margin-bottom: var(--s-3);">
+    <div class="section-title" style="margin:0;">
+      <i class="ph ph-git-diff"></i>
+      <span>② Dry-run 预览(不写入)</span>
+    </div>
+    <div class="row gap-2">
+      <button class="btn" id="trk-dryrun" disabled>
+        <i class="ph ph-play"></i> 运行预览
+      </button>
+      <span class="t-caption" id="trk-source"></span>
+    </div>
+  </div>
+
+  <div class="row gap-2" id="trk-summary" style="margin-bottom: var(--s-3); display:none;">
+    <span class="chip chip-warn" id="trk-sum-updated">更新 0</span>
+    <span class="chip chip-ok" id="trk-sum-added">新增 0</span>
+    <span class="chip chip-muted" id="trk-sum-skipped">跳过 0</span>
+  </div>
+
+  <div id="trk-warnings" class="t-caption" style="color: var(--warn); display:none; margin-bottom: var(--s-2);"></div>
+
+  <div style="max-height: 260px; overflow-y: auto;">
+    <table class="table" id="trk-table" style="display:none;">
+      <thead>
+        <tr>
+          <th style="width: 70px;">动作</th>
+          <th>项目名</th>
+          <th style="width: 180px;">项目 ID</th>
+        </tr>
+      </thead>
+      <tbody id="trk-tbody"></tbody>
+    </table>
+    <div class="empty-state" id="trk-empty">
+      <i class="ph ph-table"></i>
+      <div>选择跟踪表后点「运行预览」</div>
+      <div class="t-caption">工作流完成时会自动跑预览(已记住路径时)</div>
+    </div>
+  </div>
+</div>
+
+<!-- step 3: confirm -->
+<div class="section home-cta">
+  <button class="btn btn-primary btn-lg" id="trk-confirm" disabled>
+    <i class="ph ph-check-circle"></i>
+    <span>③ 确认并写入跟踪表</span>
+  </button>
+  <div class="btn-meta" id="trk-confirm-meta">先跑 dry-run 预览,确认无误后此按钮解锁</div>
+</div>
+
+<script>
+  (() => {
+    const api = () => window.pywebview && window.pywebview.api;
+    const $ = (id) => document.getElementById(id);
+
+    let currentPath = "";
+    let dryRunDone = false;
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+
+    function setPath(p) {
+      currentPath = p || "";
+      $("trk-path").value = currentPath;
+      $("trk-dryrun").disabled = !currentPath;
+      $("trk-confirm").disabled = true;
+      dryRunDone = false;
+      $("trk-path-meta").innerHTML = currentPath
+        ? `<span class="path-link" data-open-path="${esc(currentPath)}">在 Explorer 中查看</span> · ` +
+          `<span class="path-link" data-open-path="data/tracking-backups">备份目录</span>`
+        : "";
+    }
+
+    function renderReport(r) {
+      $("trk-source").textContent = `数据源: ${r.collection}`;
+      $("trk-summary").style.display = "flex";
+      $("trk-sum-updated").textContent = `更新 ${r.updated}`;
+      $("trk-sum-added").textContent = `新增 ${r.added}`;
+      $("trk-sum-skipped").textContent = `跳过 ${r.skipped_no_id}`;
+
+      const warn = $("trk-warnings");
+      if (r.warnings && r.warnings.length) {
+        warn.style.display = "block";
+        warn.textContent = `⚠ ${r.warnings.length} 条警告: ` + r.warnings.slice(0, 3).join(" · ");
+      } else {
+        warn.style.display = "none";
+      }
+
+      const rows = r.rows || [];
+      if (rows.length) {
+        $("trk-empty").style.display = "none";
+        $("trk-table").style.display = "table";
+        $("trk-tbody").innerHTML = rows.map((row) => `
+          <tr>
+            <td>${row.action === "update"
+              ? '<span class="chip chip-warn">更新</span>'
+              : '<span class="chip chip-ok">新增</span>'}</td>
+            <td>${esc(row.name || "")}</td>
+            <td class="t-mono t-muted">${esc(row.pk || "")}</td>
+          </tr>
+        `).join("");
+      } else {
+        $("trk-table").style.display = "none";
+        $("trk-empty").style.display = "flex";
+        $("trk-empty").innerHTML =
+          '<i class="ph ph-check-circle"></i><div>没有需要同步的行(全部已是最新)</div>';
+      }
+    }
+
+    async function runDryRun() {
+      if (!api() || !currentPath) return;
+      const btn = $("trk-dryrun");
+      btn.disabled = true;
+      btn.innerHTML = '<i class="ph ph-circle-notch"></i> 运行中...';
+      try {
+        const r = await api().fill_dry_run(currentPath);
+        if (!r.ok) {
+          window.showSimpleAlert?.("Dry-run 失败", r.error || "未知错误");
+          return;
+        }
+        renderReport(r);
+        dryRunDone = true;
+        const total = (r.updated || 0) + (r.added || 0);
+        $("trk-confirm").disabled = total === 0;
+        $("trk-confirm-meta").textContent = total === 0
+          ? "没有需要写入的行"
+          : `将更新 ${r.updated} 行 + 新增 ${r.added} 行 · 写入前自动备份`;
+        window.setStepSub?.("fill", total === 0 ? "已是最新" : `待确认 ${total} 行`);
+      } finally {
+        btn.disabled = !currentPath;
+        btn.innerHTML = '<i class="ph ph-play"></i> 运行预览';
+      }
+    }
+
+    // ---- browse ----
+    $("trk-browse").addEventListener("click", async () => {
+      if (!api()) { window.showSimpleAlert?.("提示", "未连接 Python 后端"); return; }
+      const r = await api().pick_tracking_file();
+      if (r && r.ok) setPath(r.path);
+    });
+
+    $("trk-dryrun").addEventListener("click", runDryRun);
+
+    // ---- confirm ----
+    $("trk-confirm").addEventListener("click", async () => {
+      if (!api() || !currentPath || !dryRunDone) return;
+      const btn = $("trk-confirm");
+      btn.disabled = true;
+      btn.innerHTML = '<i class="ph ph-circle-notch"></i> <span>写入中...</span>';
+      try {
+        const r = await api().fill_confirm(currentPath);
+        if (!r.ok) {
+          window.showSimpleAlert?.("写入失败", r.error || "未知错误");
+          return;
+        }
+        renderReport(r);
+        $("trk-confirm-meta").innerHTML =
+          `✓ 完成: 更新 ${r.updated} / 新增 ${r.added}` +
+          (r.backup_path
+            ? ` · <span class="path-link" data-open-path="${esc(r.backup_path)}">查看备份</span>`
+            : "");
+        window.setStepSub?.("fill", `✓ 已同步 ${r.updated + r.added} 行`);
+        window.setStepStatus?.("fill", "done");
+        window.showSimpleAlert?.(
+          "同步完成",
+          `更新 ${r.updated} 行,新增 ${r.added} 行。\n备份: ${r.backup_path || "—"}`
+        );
+      } finally {
+        btn.innerHTML = '<i class="ph ph-check-circle"></i> <span>③ 确认并写入跟踪表</span>';
+        btn.disabled = false;
+      }
+    });
+
+    // ---- mount: restore path, then auto dry-run if pipeline just finished ----
+    (async () => {
+      if (!api() || !api().get_saved_tracking_file) return;
+      try {
+        const r = await api().get_saved_tracking_file();
+        if (r && r.ok) setPath(r.path);
+      } catch (_e) { return; }
+
+      if (window.appState.pendingAutoFill) {
+        window.appState.pendingAutoFill = false;   // consume once
+        if (currentPath) {
+          await runDryRun();
+        } else {
+          window.appendLogLine?.({
+            tag: "fill", line: "未记住跟踪表路径 — 请先「浏览」选择一次", level: "warn",
+          });
+        }
+      }
+    })();
+  })();
+</script>

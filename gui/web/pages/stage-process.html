@@ -1,0 +1,68 @@
+<!-- ③ 执行 — 接受/拒绝结果 -->
+<div class="panel-toolbar">
+  <span class="panel-meta" id="pr-meta">本次会话还未执行</span>
+  <div class="panel-toolbar-spacer"></div>
+  <div class="summary-chips" id="pr-chips"></div>
+</div>
+
+<div class="section-fill">
+  <div class="empty-state" id="pr-empty">
+    <i class="ph ph-check-square-offset"></i>
+    <div>还没有执行记录</div>
+    <div class="t-caption">审核提交后自动接受/拒绝,结果会显示在这里</div>
+  </div>
+  <table class="table" id="pr-table" style="display:none;">
+    <thead>
+      <tr>
+        <th style="width: 32px;">#</th>
+        <th>已接受项目</th>
+        <th style="width: 150px;">品牌</th>
+        <th style="width: 200px;">项目 ID</th>
+      </tr>
+    </thead>
+    <tbody id="pr-tbody"></tbody>
+  </table>
+</div>
+
+<script>
+  (() => {
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+    const s = window.appState.summaries.process;
+    if (!s) return;
+
+    const counts = s.counts || {};
+    const accepted = s.accepted || [];
+    document.getElementById("pr-meta").textContent =
+      `写入 ${esc(s.collection || "")}`;
+
+    const CHIP_STYLE = {
+      accepted: "chip-ok", matched: "chip-ok", matched_no_detail: "chip-ok",
+      rejected: "chip-muted", failed: "chip-fail", not_found: "chip-fail",
+      unmatched: "chip-warn",
+    };
+    document.getElementById("pr-chips").innerHTML =
+      Object.entries(counts)
+        .map(([k, v]) => `<span class="chip ${CHIP_STYLE[k] || "chip-muted"}">${esc(k)} ${v}</span>`)
+        .join("");
+
+    if (accepted.length) {
+      document.getElementById("pr-empty").style.display = "none";
+      document.getElementById("pr-table").style.display = "table";
+      document.getElementById("pr-tbody").innerHTML = accepted.map((a, i) => `
+        <tr>
+          <td><span class="t-caption" style="opacity:0.5;">${String(i + 1).padStart(2, "0")}</span></td>
+          <td style="font-weight:500; color: var(--paper-2);">${esc(a.name || "")}</td>
+          <td class="t-caption" style="color: var(--gray-3);">${esc(a.brand || "")}</td>
+          <td class="t-mono t-muted">${esc(a.project_id || "")}</td>
+        </tr>
+      `).join("");
+    } else {
+      document.getElementById("pr-empty").innerHTML =
+        '<i class="ph ph-info"></i><div>本次没有接受任何项目</div>';
+    }
+  })();
+</script>

@@ -1,93 +1,117 @@
-<!-- POOL — creators.xlsx browser, by region tab -->
+<!-- POOL takeover — creators.xlsx browser (read-only) -->
 <div class="page-header">
   <h1>达人池</h1>
-  <span class="page-meta">· creators.xlsx · 7 区域 · 1405 条</span>
+  <span class="page-meta" id="po-meta">读取中...</span>
   <div class="page-header-spacer"></div>
   <div class="row gap-2">
-    <input class="input" placeholder="搜索 handle..." style="max-width:200px;" />
-    <button class="btn btn-sm"><i class="ph ph-file-arrow-up"></i> 导入</button>
-    <button class="btn btn-sm"><i class="ph ph-plus"></i> 新增</button>
+    <input class="input" id="po-search" placeholder="搜索 handle..." style="max-width: 180px;" />
+    <button class="btn btn-sm" data-open-path="data/creators.xlsx">
+      <i class="ph ph-file-xls"></i> 打开 xlsx 编辑
+    </button>
   </div>
 </div>
 
-<!-- region tabs as hairline-divided buttons -->
 <div class="section" style="padding-top: var(--s-2); padding-bottom: var(--s-2);">
-  <div class="row gap-1" style="flex-wrap: wrap;">
-    <button class="btn btn-sm btn-primary">美国 · 420</button>
-    <button class="btn btn-sm">法国 · 180</button>
-    <button class="btn btn-sm">英国 · 220</button>
-    <button class="btn btn-sm">印度尼西亚 · 195</button>
-    <button class="btn btn-sm">德国 · 140</button>
-    <button class="btn btn-sm">日本 · 130</button>
-    <button class="btn btn-sm">越南 · 120</button>
-  </div>
+  <div class="row gap-1" id="po-tabs" style="flex-wrap: wrap;"></div>
 </div>
 
-<div class="section-fill">
-  <table class="table">
+<div class="section-fill" style="padding: 0 var(--s-5) var(--s-5);">
+  <table class="table" id="po-table" style="display:none;">
     <thead>
       <tr>
-        <th style="width: 28px;"></th>
         <th>达人 handle</th>
-        <th style="width: 140px;">User ID</th>
-        <th style="width: 100px;">垂类</th>
-        <th style="width: 70px;">信用分</th>
+        <th style="width: 170px;">User ID</th>
+        <th style="width: 140px;">垂类</th>
+        <th style="width: 70px; text-align:center;">信用分</th>
         <th style="width: 80px;">粉丝数</th>
-        <th>备注</th>
-        <th style="width: 60px;"></th>
       </tr>
     </thead>
-    <tbody>
-      <tr>
-        <td><i class="ph ph-user-circle" style="font-size:18px;color:var(--gray-3);"></i></td>
-        <td>alexbennettlor</td>
-        <td class="t-mono t-muted">7460418319603...</td>
-        <td><span class="chip">游戏</span></td>
-        <td>92</td>
-        <td class="t-muted">59.2K</td>
-        <td class="t-muted">—</td>
-        <td><button class="btn-icon"><i class="ph ph-pencil-simple"></i></button></td>
-      </tr>
-      <tr>
-        <td><i class="ph ph-user-circle" style="font-size:18px;color:var(--gray-3);"></i></td>
-        <td>aisgshay</td>
-        <td class="t-mono t-muted">7631045656890...</td>
-        <td><span class="chip">游戏</span></td>
-        <td>88</td>
-        <td class="t-muted">42.1K</td>
-        <td class="t-muted">—</td>
-        <td><button class="btn-icon"><i class="ph ph-pencil-simple"></i></button></td>
-      </tr>
-      <tr>
-        <td><i class="ph ph-user-circle" style="font-size:18px;color:var(--gray-3);"></i></td>
-        <td>ameliavisi</td>
-        <td class="t-mono t-muted">7631864399830...</td>
-        <td><span class="chip">生活</span></td>
-        <td>85</td>
-        <td class="t-muted">38.5K</td>
-        <td class="t-muted">合作多次</td>
-        <td><button class="btn-icon"><i class="ph ph-pencil-simple"></i></button></td>
-      </tr>
-      <tr>
-        <td><i class="ph ph-user-circle" style="font-size:18px;color:var(--gray-3);"></i></td>
-        <td>as906is</td>
-        <td class="t-mono t-muted">7632213215811...</td>
-        <td><span class="chip">游戏</span></td>
-        <td>82</td>
-        <td class="t-muted">31.7K</td>
-        <td class="t-muted">—</td>
-        <td><button class="btn-icon"><i class="ph ph-pencil-simple"></i></button></td>
-      </tr>
-      <tr>
-        <td><i class="ph ph-user-circle" style="font-size:18px;color:var(--gray-3);"></i></td>
-        <td>charlie.codes</td>
-        <td class="t-mono t-muted">7633624416929...</td>
-        <td><span class="chip">App</span></td>
-        <td>79</td>
-        <td class="t-muted">28.3K</td>
-        <td class="t-muted">—</td>
-        <td><button class="btn-icon"><i class="ph ph-pencil-simple"></i></button></td>
-      </tr>
-    </tbody>
+    <tbody id="po-tbody"></tbody>
   </table>
+  <div class="empty-state" id="po-empty" style="display:none;">
+    <i class="ph ph-users-three"></i>
+    <div>达人池为空</div>
+    <div class="t-caption">编辑 data/creators.xlsx 添加达人(按区域 sheet)</div>
+  </div>
 </div>
+
+<script>
+  (() => {
+    const api = () => window.pywebview && window.pywebview.api;
+    let poolData = {};
+    let currentCountry = "";
+    let searchTerm = "";
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+
+    function renderTabs() {
+      const tabs = document.getElementById("po-tabs");
+      tabs.innerHTML = Object.entries(poolData).map(([country, list]) => `
+        <button class="btn btn-sm ${country === currentCountry ? "btn-primary" : ""}"
+                data-country="${esc(country)}">
+          ${esc(country)} · ${list.length}
+        </button>
+      `).join("");
+      tabs.querySelectorAll("[data-country]").forEach((b) => {
+        b.addEventListener("click", () => {
+          currentCountry = b.dataset.country;
+          renderTabs();
+          renderTable();
+        });
+      });
+    }
+
+    function renderTable() {
+      const list = (poolData[currentCountry] || []).filter((c) =>
+        !searchTerm || c.handle.toLowerCase().includes(searchTerm)
+      );
+      const table = document.getElementById("po-table");
+      const empty = document.getElementById("po-empty");
+      if (!list.length) {
+        table.style.display = "none";
+        empty.style.display = "flex";
+        return;
+      }
+      empty.style.display = "none";
+      table.style.display = "table";
+      document.getElementById("po-tbody").innerHTML = list.map((c) => `
+        <tr>
+          <td style="font-weight: 500; color: var(--paper-2);">${esc(c.handle)}</td>
+          <td class="t-mono t-muted">${esc(c.user_id || "")}</td>
+          <td>${(c.tags || []).map((t) => `<span class="chip" style="margin-right:3px;">${esc(t)}</span>`).join("")}</td>
+          <td style="text-align:center;"><span class="rate ${c.credit >= 85 ? "rate-high" : c.credit >= 60 ? "rate-mid" : "rate-low"}">${c.credit || "—"}</span></td>
+          <td class="t-caption" style="color: var(--gray-3);">${esc(c.followers || "")}</td>
+        </tr>
+      `).join("");
+    }
+
+    document.getElementById("po-search").addEventListener("input", (e) => {
+      searchTerm = e.target.value.trim().toLowerCase();
+      renderTable();
+    });
+
+    (async () => {
+      const meta = document.getElementById("po-meta");
+      if (!api() || !api().get_creator_pool) {
+        meta.textContent = "未连接 Python 后端";
+        return;
+      }
+      const r = await api().get_creator_pool();
+      if (!r.ok) {
+        meta.textContent = `读取失败: ${r.error || "?"}`;
+        document.getElementById("po-empty").style.display = "flex";
+        return;
+      }
+      poolData = r.pool || {};
+      const total = Object.values(poolData).reduce((s, l) => s + l.length, 0);
+      meta.textContent = `· ${Object.keys(poolData).length} 区域 · ${total} 人`;
+      currentCountry = Object.keys(poolData)[0] || "";
+      renderTabs();
+      renderTable();
+    })();
+  })();
+</script>

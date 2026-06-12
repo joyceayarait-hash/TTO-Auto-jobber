@@ -1,111 +1,88 @@
-<!-- HISTORY — past runs grouped by date -->
+<!-- HISTORY takeover — daily-grouped runs from history.sqlite -->
 <div class="page-header">
   <h1>历史</h1>
-  <span class="page-meta">· 最近 30 天 · 12 次运行</span>
+  <span class="page-meta" id="hi-meta">读取中...</span>
   <div class="page-header-spacer"></div>
-  <div class="row gap-2">
-    <select class="select" style="max-width:140px;">
-      <option>全部</option><option>已接</option><option>已邀</option>
-    </select>
-    <button class="btn btn-sm"><i class="ph ph-funnel"></i> 筛选</button>
+  <select class="select" id="hi-range" style="max-width: 130px;">
+    <option value="7">最近 7 天</option>
+    <option value="30" selected>最近 30 天</option>
+    <option value="90">最近 90 天</option>
+  </select>
+</div>
+
+<div class="section-fill" style="padding: 0 var(--s-5) var(--s-5);">
+  <table class="table" id="hi-table" style="display:none;">
+    <thead>
+      <tr>
+        <th style="width: 110px;">日期</th>
+        <th style="width: 80px; text-align:center;">接受</th>
+        <th style="width: 80px; text-align:center;">邀请</th>
+        <th>接受的项目</th>
+      </tr>
+    </thead>
+    <tbody id="hi-tbody"></tbody>
+  </table>
+  <div class="empty-state" id="hi-empty" style="display:none;">
+    <i class="ph ph-clock-counter-clockwise"></i>
+    <div>这个时间段没有记录</div>
+    <div class="t-caption">跑过工作流后,每天的接单/邀请数据会出现在这里</div>
   </div>
 </div>
 
-<div class="section-fill">
-  <table class="table">
-    <thead>
-      <tr>
-        <th style="width: 100px;">日期</th>
-        <th style="width: 70px;">区域</th>
-        <th style="width: 70px;">抓取</th>
-        <th style="width: 70px;">接受</th>
-        <th style="width: 70px;">邀请</th>
-        <th>状态</th>
-        <th style="width: 80px;">花费</th>
-        <th style="width: 60px;"></th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>2026-06-07</td>
-        <td class="t-muted">美/欧/其</td>
-        <td>47</td>
-        <td>—</td>
-        <td>—</td>
-        <td><span class="chip chip-accent"><span class="dot dot-active"></span>等待审核</span></td>
-        <td class="t-mono">$0.04</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-06-06</td>
-        <td class="t-muted">美/欧/其</td>
-        <td>42</td>
-        <td>11</td>
-        <td>45</td>
-        <td><span class="chip"><span class="dot dot-ok"></span>完成</span></td>
-        <td class="t-mono">$0.06</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-06-05</td>
-        <td class="t-muted">美/欧</td>
-        <td>38</td>
-        <td>8</td>
-        <td>32</td>
-        <td><span class="chip"><span class="dot dot-ok"></span>完成</span></td>
-        <td class="t-mono">$0.05</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-06-04</td>
-        <td class="t-muted">美/欧/其</td>
-        <td>51</td>
-        <td>14</td>
-        <td>52</td>
-        <td><span class="chip"><span class="dot dot-warn"></span>部分失败</span></td>
-        <td class="t-mono">$0.07</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-06-03</td>
-        <td class="t-muted">美/欧/其</td>
-        <td>39</td>
-        <td>9</td>
-        <td>36</td>
-        <td><span class="chip"><span class="dot dot-ok"></span>完成</span></td>
-        <td class="t-mono">$0.05</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-06-02</td>
-        <td class="t-muted">美</td>
-        <td>27</td>
-        <td>6</td>
-        <td>18</td>
-        <td><span class="chip"><span class="dot dot-ok"></span>完成</span></td>
-        <td class="t-mono">$0.03</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-06-01</td>
-        <td class="t-muted">美/欧/其</td>
-        <td>46</td>
-        <td>13</td>
-        <td>49</td>
-        <td><span class="chip"><span class="dot dot-ok"></span>完成</span></td>
-        <td class="t-mono">$0.06</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-      <tr>
-        <td>2026-05-31</td>
-        <td class="t-muted">美/欧</td>
-        <td>33</td>
-        <td>7</td>
-        <td>28</td>
-        <td><span class="chip"><span class="dot dot-fail"></span>失败</span></td>
-        <td class="t-mono">$0.04</td>
-        <td><button class="btn btn-sm">详情</button></td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+<script>
+  (() => {
+    const api = () => window.pywebview && window.pywebview.api;
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+
+    async function load(days) {
+      const meta = document.getElementById("hi-meta");
+      if (!api() || !api().get_history) {
+        meta.textContent = "未连接 Python 后端";
+        return;
+      }
+      meta.textContent = "读取中...";
+      const r = await api().get_history(days);
+      if (!r.ok) {
+        meta.textContent = `读取失败: ${r.error || "?"}`;
+        return;
+      }
+      const daysData = r.days || [];
+      const table = document.getElementById("hi-table");
+      const empty = document.getElementById("hi-empty");
+      const totalAcc = daysData.reduce((s, d) => s + d.accepted, 0);
+      const totalInv = daysData.reduce((s, d) => s + d.invited, 0);
+      meta.textContent = `· ${daysData.length} 天 · 共接 ${totalAcc} 单 · 邀 ${totalInv} 人`;
+
+      if (!daysData.length) {
+        table.style.display = "none";
+        empty.style.display = "flex";
+        return;
+      }
+      empty.style.display = "none";
+      table.style.display = "table";
+      document.getElementById("hi-tbody").innerHTML = daysData.map((d) => `
+        <tr>
+          <td class="t-mono">${esc(d.date)}</td>
+          <td style="text-align:center;">
+            ${d.accepted ? `<span class="chip chip-ok">${d.accepted}</span>` : '<span class="t-muted" style="opacity:.35;">—</span>'}
+          </td>
+          <td style="text-align:center;">
+            ${d.invited ? `<span class="chip chip-info">${d.invited}</span>` : '<span class="t-muted" style="opacity:.35;">—</span>'}
+          </td>
+          <td class="t-caption" style="color: var(--gray-3); max-width: 480px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${esc((d.projects || []).join(" · "))}
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    document.getElementById("hi-range").addEventListener("change", (e) => {
+      load(Number(e.target.value));
+    });
+    load(30);
+  })();
+</script>

@@ -106,6 +106,211 @@ class Api:
     def is_running(self) -> bool:
         return worker.is_running()
 
+    # ----- data readers (History / Pool takeovers) -------------------------
+
+    def get_history(self, days: int = 30) -> dict:
+        """Daily-grouped assignment history for the History takeover.
+        Returns {ok, days: [{date, accepted, invited, projects: [...]}]}."""
+        import sqlite3
+
+        from tiktok_auto import config
+        from tiktok_auto import paths as auto_paths
+
+        try:
+            cfg = config.load_runtime_config()
+            db = auto_paths.resolve_from_root(
+                (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+            )
+            if not db.exists():
+                return {"ok": True, "days": []}
+
+            conn = sqlite3.connect(str(db))
+            try:
+                rows = conn.execute(
+                    "SELECT date(accepted_at) AS d, status, project_name "
+                    "FROM assignments "
+                    "WHERE accepted_at >= date('now', ?) "
+                    "ORDER BY accepted_at DESC",
+                    (f"-{int(days)} day",),
+                ).fetchall()
+            finally:
+                conn.close()
+
+            by_day: dict[str, dict] = {}
+            accept_like = {"accepted", "matched", "matched_no_detail"}
+            for d, status, pname in rows:
+                day = by_day.setdefault(d, {
+                    "date": d, "accepted": 0, "invited": 0,
+                    "other": 0, "projects": [],
+                })
+                if status in accept_like:
+                    day["accepted"] += 1
+                    if pname and pname not in day["projects"]:
+                        day["projects"].append(pname)
+                elif status == "invited" or str(status).startswith("invited:"):
+                    day["invited"] += 1
+                else:
+                    day["other"] += 1
+            return {"ok": True, "days": list(by_day.values())}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def get_creator_pool(self) -> dict:
+        """creators.xlsx grouped by country for the Pool takeover."""
+        from tiktok_auto import config
+        from tiktok_auto import paths as auto_paths
+        from tiktok_auto.match import load_creator_pool
+
+        try:
+            cfg = config.load_runtime_config()
+            creators_xlsx = auto_paths.resolve_from_root(
+                (cfg.get("paths") or {}).get("creators_db") or "data/creators.xlsx"
+            )
+            sheet_to_country = (cfg.get("invite") or {}).get("creator_sheets") or {}
+            pool = load_creator_pool(creators_xlsx, sheet_to_country)
+            return {"ok": True, "pool": {
+                country: [
+                    {
+                        "handle": c.handle,
+                        "user_id": c.user_id,
+                        "credit": c.credit_score,
+                        "followers": c.followers_raw,
+                        "tags": sorted(c.tags),
+                    }
+                    for c in creators
+                ]
+                for country, creators in pool.items()
+            }}
+        except FileNotFoundError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    # ----- M5 fill (Tracking page) ----------------------------------------
+
+    def pick_tracking_file(self) -> dict:
+        """Native OS file dialog → pick the user's tracking xlsx.
+        Remembers the choice in data/.gui-state.json for next time."""
+        import webview as _webview
+
+        if self._window is None:
+            return {"ok": False, "error": "window not ready"}
+        try:
+            result = self._window.create_file_dialog(
+                _webview.OPEN_DIALOG,
+                allow_multiple=False,
+                file_types=("Excel 工作簿 (*.xlsx)", "所有文件 (*.*)"),
+            )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if not result:
+            return {"ok": False, "cancelled": True}
+        path = str(result[0])
+        self._save_gui_state({"tracking_xlsx": path})
+        return {"ok": True, "path": path}
+
+    def get_saved_tracking_file(self) -> dict:
+        """Last-used tracking xlsx path (if it still exists)."""
+        from pathlib import Path as _P
+        state = self._load_gui_state()
+        path = state.get("tracking_xlsx") or ""
+        if path and _P(path).exists():
+            return {"ok": True, "path": path}
+        return {"ok": False}
+
+    def fill_dry_run(self, tracking_path: str) -> dict:
+        return self._run_fill(tracking_path, confirm=False)
+
+    def fill_confirm(self, tracking_path: str) -> dict:
+        return self._run_fill(tracking_path, confirm=True)
+
+    def _run_fill(self, tracking_path: str, confirm: bool) -> dict:
+        """Shared fill runner. Synchronous — local xlsx merge takes <2s.
+        Auto-picks the latest data/accepted/*-accepted.xlsx as source."""
+        from pathlib import Path as _P
+
+        from tiktok_auto import config, io_excel
+        from tiktok_auto import paths as auto_paths
+
+        tracking = _P(tracking_path)
+        if not tracking.exists():
+            return {"ok": False, "error": f"跟踪表不存在: {tracking}"}
+
+        try:
+            cfg = config.load_runtime_config()
+            accepted_dir = auto_paths.resolve_from_root(
+                (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+            )
+            candidates = sorted(accepted_dir.glob("*-accepted.xlsx"))
+            if not candidates:
+                return {"ok": False,
+                        "error": f"{accepted_dir} 下没有收集表 — 先跑一次工作流"}
+            collection = candidates[-1]
+
+            # Foolproof: reject picking the tool's own collection xlsx (or
+            # anything inside data/) as the "tracking sheet" — the flow is
+            # collection → YOUR tracking sheet, not the other way round.
+            data_root = auto_paths.resolve_from_root("data")
+            try:
+                inside_data = tracking.resolve().is_relative_to(data_root.resolve())
+            except AttributeError:
+                inside_data = str(tracking.resolve()).startswith(str(data_root.resolve()))
+            if inside_data:
+                return {"ok": False, "error": (
+                    "你选择的文件在工具的 data 目录里(看起来是收集表本身)。"
+                    "请选择你自己维护的跟踪表 xlsx —— 含「项目名称 / 邀请日期 / "
+                    "品牌名称」等列的那张表。"
+                )}
+
+            logs: list[str] = []
+            report = io_excel.fill_tracking_sheet(
+                collection, tracking, cfg,
+                dry_run=not confirm,
+                on_progress=logs.append,
+            )
+            return {
+                "ok": True,
+                "dry_run": not confirm,
+                "collection": collection.name,
+                "updated": report.updated,
+                "added": report.added,
+                "skipped_no_id": report.skipped_no_id,
+                "backup_path": str(report.backup_path) if report.backup_path else "",
+                "warnings": report.warnings[:20],
+                "rows": report.rows[:200],
+                "logs": logs[-10:],
+            }
+        except io_excel.FillError as exc:
+            return {"ok": False, "error": str(exc)}
+        except Exception as exc:
+            return {"ok": False, "error": f"意外错误: {exc}"}
+
+    # ----- tiny GUI state store (data/.gui-state.json) ---------------------
+
+    def _gui_state_path(self):
+        from tiktok_auto import paths as auto_paths
+        return auto_paths.resolve_from_root("data/.gui-state.json")
+
+    def _load_gui_state(self) -> dict:
+        import json as _json
+        try:
+            return _json.loads(self._gui_state_path().read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def _save_gui_state(self, patch: dict) -> None:
+        import json as _json
+        state = self._load_gui_state()
+        state.update(patch)
+        try:
+            p = self._gui_state_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(
+                _json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8",
+            )
+        except Exception:
+            pass
+
     # ----- filesystem helpers ---------------------------------------------
 
     def open_path(self, path: str) -> dict:

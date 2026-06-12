@@ -2,10 +2,9 @@
      REVIEW — inline Y/N table fed by workflow:show-review event.
      User marks Y/N then submits → worker.submit_review → pipeline continues.
      ============================================================ -->
-<div class="page-header">
-  <h1>审核</h1>
-  <span class="page-meta" id="review-meta">· 准备中...</span>
-  <div class="page-header-spacer"></div>
+<div class="panel-toolbar">
+  <span class="panel-meta" id="review-meta">准备中...</span>
+  <div class="panel-toolbar-spacer"></div>
   <div class="row gap-2">
     <button class="btn btn-sm" id="review-all-y">
       <i class="ph ph-check-circle"></i> 全选 Y
@@ -55,7 +54,7 @@
     function render() {
       const data = window.appState && window.appState.review;
       if (!data || !data.rows || data.rows.length === 0) {
-        meta.textContent = "· 暂无数据";
+        meta.textContent = "暂无数据 — 等 scrape 完成";
         return;
       }
       const rows = data.rows;
@@ -63,7 +62,7 @@
       const picks = window.appState.reviewDecisions || rows.map(() => "skip");
       window.appState.reviewDecisions = picks;
 
-      meta.textContent = `· ${rows.length} 单待 Y/N`;
+      meta.textContent = `${rows.length} 单待 Y/N`;
       tbody.innerHTML = rows.map((r, i) => {
         const pick = picks[i] || "skip";
         return `
@@ -174,8 +173,10 @@
         return;
       }
       await api.submit_review(picks);
-      // pipeline will continue; switch back to Home so user sees log streaming
-      window.router.load("home");
+      // pipeline continues; stepper auto-follows to ③执行 via workflow:stage.
+      const acc = picks.filter((p) => p === "accept").length;
+      window.setStepSub?.("review", `✓ ${acc} 接`);
+      window.setStepStatus?.("review", "done");
     });
 
     render();

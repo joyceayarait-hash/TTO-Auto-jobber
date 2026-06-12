@@ -6,12 +6,12 @@
   <title>TikTok One Auto</title>
 
   <!-- LOCAL fonts + icons (no CDN — works offline) -->
-  <link rel="stylesheet" href="icons/phosphor/style.css?v=18" />
+  <link rel="stylesheet" href="icons/phosphor/style.css?v=24" />
 
   <!-- App stylesheets (?v= cache-buster) -->
-  <link rel="stylesheet" href="css/tokens.css?v=18" />
-  <link rel="stylesheet" href="css/glass.css?v=18" />
-  <link rel="stylesheet" href="css/pages.css?v=18" />
+  <link rel="stylesheet" href="css/tokens.css?v=24" />
+  <link rel="stylesheet" href="css/glass.css?v=24" />
+  <link rel="stylesheet" href="css/pages.css?v=24" />
 </head>
 <body>
   <div class="app">
@@ -26,12 +26,19 @@
         <span class="dot dot-pending" id="topbar-stage-dot"></span>
         <span id="topbar-stage-text">idle</span>
         <span class="sep" style="width:1px;height:10px;background:var(--gray-2);"></span>
-        <span id="topbar-time">14:23</span>
+        <span id="topbar-time">--:--</span>
       </div>
 
       <div class="topbar-spacer"></div>
 
       <div class="topbar-actions no-drag">
+        <button class="btn-icon" data-tooltip="历史" id="open-history">
+          <i class="ph ph-clock-counter-clockwise"></i>
+        </button>
+        <button class="btn-icon" data-tooltip="达人池" id="open-pool">
+          <i class="ph ph-users-three"></i>
+        </button>
+        <span class="topbar-divider"></span>
         <button class="btn-icon" data-tooltip="设置 (Ctrl+,)" id="open-settings">
           <i class="ph ph-gear-six"></i>
         </button>
@@ -47,55 +54,106 @@
       </div>
     </header>
 
-    <!-- ===================== LEFT RAIL (48px) ===================== -->
-    <aside class="rail glass-chrome">
-      <div class="rail-item active" data-page="home" data-tooltip="工作流">
-        <i class="ph ph-house"></i>
-      </div>
-      <div class="rail-item" data-page="review" data-tooltip="审核 (47)">
-        <i class="ph ph-clipboard-text"></i>
-        <span class="badge">47</span>
-      </div>
-      <div class="rail-item" data-page="history" data-tooltip="历史">
-        <i class="ph ph-clock-counter-clockwise"></i>
-      </div>
-      <div class="rail-item" data-page="pool" data-tooltip="达人池">
-        <i class="ph ph-users-three"></i>
-      </div>
-      <div class="rail-item" data-page="tracking" data-tooltip="跟踪表">
-        <i class="ph ph-table"></i>
-      </div>
-
-      <div class="rail-spacer"></div>
-    </aside>
-
-    <!-- ===================== CENTER WORKSPACE ===================== -->
+    <!-- ===================== CENTER ===================== -->
     <main class="center">
-      <div class="page" id="page-slot">
-        <!-- page partial injected by router.js -->
+      <div class="page">
+
+        <!-- ---- workflow stepper (always visible, clickable) ---- -->
+        <div class="stepper" id="stepper">
+          <div class="step" data-stage="scrape">
+            <span class="step-num">01</span>
+            <div class="step-text">
+              <span class="step-name">抓取</span>
+              <span class="step-sub" data-sub="scrape">待开始</span>
+            </div>
+            <span class="step-dot dot"></span>
+          </div>
+          <i class="ph ph-caret-right step-arrow"></i>
+          <div class="step" data-stage="review">
+            <span class="step-num">02</span>
+            <div class="step-text">
+              <span class="step-name">审核</span>
+              <span class="step-sub" data-sub="review">待开始</span>
+            </div>
+            <span class="step-dot dot"></span>
+          </div>
+          <i class="ph ph-caret-right step-arrow"></i>
+          <div class="step" data-stage="process">
+            <span class="step-num">03</span>
+            <div class="step-text">
+              <span class="step-name">执行</span>
+              <span class="step-sub" data-sub="process">待开始</span>
+            </div>
+            <span class="step-dot dot"></span>
+          </div>
+          <i class="ph ph-caret-right step-arrow"></i>
+          <div class="step" data-stage="invite">
+            <span class="step-num">04</span>
+            <div class="step-text">
+              <span class="step-name">邀请</span>
+              <span class="step-sub" data-sub="invite">待开始</span>
+            </div>
+            <span class="step-dot dot"></span>
+          </div>
+          <i class="ph ph-caret-right step-arrow"></i>
+          <div class="step" data-stage="fill">
+            <span class="step-num">05</span>
+            <div class="step-text">
+              <span class="step-name">同步</span>
+              <span class="step-sub" data-sub="fill">待开始</span>
+            </div>
+            <span class="step-dot dot"></span>
+          </div>
+
+          <div class="stepper-spacer"></div>
+          <button class="btn btn-primary" id="cta-run">
+            <i class="ph ph-play-fill"></i>
+            <span>开始今日工作流</span>
+          </button>
+        </div>
+
+        <!-- ---- current stage panel ---- -->
+        <div class="stage-host" id="stage-slot"></div>
+
+        <!-- ---- log drawer (collapsible) ---- -->
+        <div class="log-drawer" id="log-drawer" data-open="false">
+          <div class="log-drawer-bar" id="log-drawer-bar">
+            <i class="ph ph-caret-up" id="log-drawer-caret"></i>
+            <span class="chip" id="log-state-chip">
+              <span class="dot dot-pending"></span><span>idle</span>
+            </span>
+            <span class="log-preview t-mono" id="log-preview">日志为空 — 点开始今日工作流</span>
+            <div class="row gap-1 no-toggle">
+              <button class="btn-icon" data-open-path="data/logs" data-tooltip="日志目录">
+                <i class="ph ph-folder-open"></i>
+              </button>
+              <button class="btn-icon" id="log-clear-btn" data-tooltip="清空">
+                <i class="ph ph-broom"></i>
+              </button>
+            </div>
+          </div>
+          <div class="log-drawer-body">
+            <div class="log-body" id="log-body"></div>
+          </div>
+        </div>
       </div>
-      <!-- Settings takeover layer (mounted by router on demand) -->
+
+      <!-- takeover layer (history / pool / settings) -->
       <div id="takeover-slot"></div>
     </main>
 
     <!-- ===================== STATUS BAR (24px) ===================== -->
     <footer class="statusbar glass-chrome">
       <span class="statusbar-item">
-        <span class="dot dot-ok"></span>
-        <span>ready</span>
+        <span class="dot dot-ok" id="sb-state-dot"></span>
+        <span id="sb-state-text">ready</span>
       </span>
       <span class="sep"></span>
-      <span class="statusbar-item">美 21</span>
-      <span class="statusbar-item">欧 6</span>
-      <span class="statusbar-item">其 20</span>
-      <span class="statusbar-item">总 47</span>
+      <span class="statusbar-item" id="sb-regions">今日未抓取</span>
       <div class="statusbar-spacer"></div>
-      <span class="statusbar-item">
-        <i class="ph ph-lightning"></i>
-        <span>今日 $0.04</span>
-      </span>
+      <span class="statusbar-item" id="sb-date"></span>
       <span class="sep"></span>
-      <span class="statusbar-item">v0.9.7 · raw fix + backfill</span>
+      <span class="statusbar-item">v0.12.3</span>
     </footer>
   </div>
 
@@ -103,93 +161,14 @@
   <div id="modal-host"></div>
 
   <!-- ===================== SCRIPTS ===================== -->
-  <script src="js/bus.js?v=18"></script>
-  <script src="js/api.js?v=18"></script>
-  <script src="js/router.js?v=18"></script>
+  <script src="js/bus.js?v=24"></script>
+  <script src="js/api.js?v=24"></script>
+  <script src="js/router.js?v=24"></script>
 
   <script>
-    /* ------ wire up topbar + rail interactions (mock) ------ */
-    (() => {
-      // settings opens only from topbar gear
-      document.getElementById("open-settings").addEventListener("click", () => {
-        window.router.openSettings();
-      });
-
-      // ----- frameless window controls — route to PyWebView when present,
-      // otherwise no-op (so the mockup still works in a plain browser).
-      function bridge() {
-        return window.pywebview && window.pywebview.api;
-      }
-      document.getElementById("win-min").addEventListener("click", () => {
-        if (bridge()) bridge().window_minimize();
-      });
-      const winMaxBtn = document.getElementById("win-max");
-      const winMaxIcon = document.getElementById("win-max-icon");
-      function applyMaxState(isMax) {
-        if (isMax) {
-          winMaxIcon.className = "ph ph-copy";   // two-square restore-down
-          winMaxBtn.dataset.tooltip = "向下还原";
-        } else {
-          winMaxIcon.className = "ph ph-square"; // single-square maximize
-          winMaxBtn.dataset.tooltip = "最大化";
-        }
-      }
-      winMaxBtn.addEventListener("click", async () => {
-        if (!bridge()) return;
-        const result = await bridge().window_toggle_maximize();
-        applyMaxState(!!(result && result.maximized));
-      });
-      document.getElementById("win-close").addEventListener("click", () => {
-        if (bridge()) bridge().window_close();
-        else window.close();
-      });
-
-      // Hide window-control buttons entirely when NOT in PyWebView
-      // (browser preview has its own tab close button).
-      if (!window.__inPyWebView) {
-        // brief delay to let pywebview inject the flag
-        setTimeout(() => {
-          if (!window.__inPyWebView) {
-            document.querySelector(".topbar-window-controls").style.display = "none";
-            document.querySelector(".topbar-divider").style.display = "none";
-          }
-        }, 250);
-      }
-
-      // help — placeholder popover
-      document.getElementById("open-help").addEventListener("click", () => {
-        showSimpleAlert("帮助", "文档:internal-wiki/tiktok-one-auto\n反馈:邮件 ops@example.com\n版本:v0.5.0");
-      });
-
-      // rail page-switching
-      document.querySelectorAll(".rail-item[data-page]").forEach(el => {
-        el.addEventListener("click", () => {
-          document.querySelectorAll(".rail-item").forEach(n => n.classList.remove("active"));
-          el.classList.add("active");
-          window.router.load(el.dataset.page);
-        });
-      });
-
-      // initial page
-      window.router.load("home");
-
-      // mock clock
-      function tick() {
-        const d = new Date();
-        const pad = n => String(n).padStart(2, "0");
-        document.getElementById("topbar-time").textContent =
-          `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      }
-      tick();
-      setInterval(tick, 30 * 1000);
-    })();
-
-    /* ------ modal host + global app state ------ */
+    /* ============ modal host ============ */
     (() => {
       const host = () => document.getElementById("modal-host");
-
-      /* innerHTML alone does NOT execute injected <script> tags. Clone+replace
-       * each script node so its handlers actually wire up. */
       function executeScripts(container) {
         container.querySelectorAll("script").forEach((old) => {
           const fresh = document.createElement("script");
@@ -198,11 +177,7 @@
           old.parentNode.replaceChild(fresh, old);
         });
       }
-
-      window.showModal = (html) => {
-        host().innerHTML = html;
-        executeScripts(host());
-      };
+      window.showModal = (html) => { host().innerHTML = html; executeScripts(host()); };
       window.clearModal = () => { host().innerHTML = ""; };
       window.loadModal = async (name) => {
         const r = await fetch(`modals/${name}.html`, { cache: "no-cache" });
@@ -210,22 +185,47 @@
       };
     })();
 
-    /* ------ global run state (persists across page switches) ------ */
+    /* ============ global app state ============ */
     window.appState = {
       running: false,
-      stage: null,              // "scrape" | "process" | ... | null
-      stageStatus: null,        // "running" | "done" | "failed" | null
-      logLines: [],             // [{tag, line, level, ts}]
+      currentStage: "scrape",          // which panel is shown
+      stageStatus: {},                 // {scrape: "running"|"done"|"failed"|"waiting"}
+      review: null,                    // {rows, count}
+      reviewDecisions: null,
+      summaries: {},                   // {scrape: {...}, process: {...}, invite: {...}}
+      pendingAutoFill: false,          // set on workflow:done(full); fill panel consumes
+      logLines: [],
       maxLogLines: 1000,
     };
 
-    /* Add a log line to global buffer + render to #log-body if present. */
+    /* ============ log drawer ============ */
+    (() => {
+      const drawer = () => document.getElementById("log-drawer");
+      window.setDrawerOpen = (open) => {
+        drawer().dataset.open = open ? "true" : "false";
+        document.getElementById("log-drawer-caret").className =
+          open ? "ph ph-caret-down" : "ph ph-caret-up";
+      };
+      document.getElementById("log-drawer-bar").addEventListener("click", (e) => {
+        if (e.target.closest(".no-toggle")) return;  // folder/clear buttons
+        window.setDrawerOpen(drawer().dataset.open !== "true");
+      });
+      document.getElementById("log-clear-btn").addEventListener("click", () => {
+        window.appState.logLines = [];
+        document.getElementById("log-body").innerHTML = "";
+        document.getElementById("log-preview").textContent = "日志已清空";
+      });
+    })();
+
     window.appendLogLine = function (entry) {
       window.appState.logLines.push(entry);
       if (window.appState.logLines.length > window.appState.maxLogLines) {
         window.appState.logLines.shift();
       }
-      const body = document.querySelector(".log-body");
+      const preview = document.getElementById("log-preview");
+      if (preview) preview.textContent = (entry.tag ? `[${entry.tag}] ` : "") + entry.line;
+
+      const body = document.getElementById("log-body");
       if (!body) return;
       const div = document.createElement("div");
       div.className = "log-line" + (entry.level ? " " + entry.level : "");
@@ -240,117 +240,110 @@
       body.scrollTop = body.scrollHeight;
     };
 
-    /* Replay buffered log into a freshly-rendered Home page log-body. */
-    window.replayLog = function () {
-      const body = document.querySelector(".log-body");
-      if (!body) return;
-      body.innerHTML = "";
-      window.appState.logLines.forEach((entry) => {
-        const div = document.createElement("div");
-        div.className = "log-line" + (entry.level ? " " + entry.level : "");
-        const tagSpan = document.createElement("span");
-        tagSpan.className = "log-tag";
-        tagSpan.textContent = entry.tag ? `[${entry.tag}]` : "";
-        const lineSpan = document.createElement("span");
-        lineSpan.textContent = entry.line;
-        div.appendChild(tagSpan);
-        div.appendChild(lineSpan);
-        body.appendChild(div);
-      });
-      body.scrollTop = body.scrollHeight;
-    };
-
-    /* ------ workflow event bus wiring (Python → JS) ------ */
+    /* ============ stepper ============ */
     (() => {
-      window.bus.on("workflow:started", () => {
-        window.appState.running = true;
-        window.appState.logLines = [];   // fresh run, fresh log
-        window.appendLogLine({ tag: "run", line: "── workflow started ──", level: "ok" });
-      });
+      const SUB_DEFAULT = "待开始";
 
-      window.bus.on("workflow:stage", ({ stage, status }) => {
-        window.appState.stage = stage;
-        window.appState.stageStatus = status;
-        // update Home page pipeline strip if mounted
-        document.querySelectorAll(`.pipeline-step[data-stage="${stage}"]`).forEach((el) => {
-          el.classList.remove("is-active", "is-done", "is-blocked");
-          if (status === "running") el.classList.add("is-active");
-          if (status === "done")    el.classList.add("is-done");
-          if (status === "failed")  el.classList.add("is-blocked");
+      window.setStepSub = (stage, text) => {
+        const el = document.querySelector(`.step-sub[data-sub="${stage}"]`);
+        if (el) el.textContent = text || SUB_DEFAULT;
+      };
+
+      window.setStepStatus = (stage, status) => {
+        window.appState.stageStatus[stage] = status;
+        const step = document.querySelector(`.step[data-stage="${stage}"]`);
+        if (!step) return;
+        step.classList.remove("is-running", "is-done", "is-failed", "is-waiting");
+        const dot = step.querySelector(".step-dot");
+        dot.className = "step-dot dot";
+        if (status === "running")  { step.classList.add("is-running"); dot.classList.add("dot-active"); }
+        if (status === "done")     { step.classList.add("is-done");    dot.classList.add("dot-ok"); }
+        if (status === "failed")   { step.classList.add("is-failed");  dot.classList.add("dot-fail"); }
+        if (status === "waiting")  { step.classList.add("is-waiting"); dot.classList.add("dot-warn"); }
+      };
+
+      window.setCurrentStep = (stage) => {
+        window.appState.currentStage = stage;
+        document.querySelectorAll(".step").forEach((s) => {
+          s.classList.toggle("is-current", s.dataset.stage === stage);
         });
+      };
+
+      // click any step → show its panel
+      document.querySelectorAll(".step").forEach((s) => {
+        s.addEventListener("click", () => window.router.loadStage(s.dataset.stage));
+      });
+    })();
+
+    /* ============ topbar wiring ============ */
+    (() => {
+      document.getElementById("open-settings").addEventListener("click",
+        () => window.router.openTakeover("settings"));
+      document.getElementById("open-history").addEventListener("click",
+        () => window.router.openTakeover("history"));
+      document.getElementById("open-pool").addEventListener("click",
+        () => window.router.openTakeover("pool"));
+      document.getElementById("open-help").addEventListener("click", () => {
+        showSimpleAlert("帮助",
+          "文档:internal-wiki/tiktok-one-auto\n反馈:邮件 ops@example.com\n版本:v0.12.0");
       });
 
-      window.bus.on("workflow:log", (entry) => {
-        window.appendLogLine(entry);
+      function bridge() { return window.pywebview && window.pywebview.api; }
+      document.getElementById("win-min").addEventListener("click", () => {
+        if (bridge()) bridge().window_minimize();
       });
-
-      window.bus.on("workflow:show-login", async () => {
-        const html = await window.loadModal("login-wait");
-        window.showModal(html);
+      const winMaxBtn = document.getElementById("win-max");
+      const winMaxIcon = document.getElementById("win-max-icon");
+      winMaxBtn.addEventListener("click", async () => {
+        if (!bridge()) return;
+        const result = await bridge().window_toggle_maximize();
+        const isMax = !!(result && result.maximized);
+        winMaxIcon.className = isMax ? "ph ph-copy" : "ph ph-square";
+        winMaxBtn.dataset.tooltip = isMax ? "向下还原" : "最大化";
       });
-
-      window.bus.on("workflow:show-manual", async (msg) => {
-        const html = await window.loadModal("manual-confirm");
-        window.showModal(html);
-        const el = document.getElementById("modal-manual-msg");
-        if (el && msg && msg.text) el.textContent = msg.text;
+      document.getElementById("win-close").addEventListener("click", () => {
+        if (bridge()) bridge().window_close();
+        else window.close();
       });
+      if (!window.__inPyWebView) {
+        setTimeout(() => {
+          if (!window.__inPyWebView) {
+            document.querySelector(".topbar-window-controls").style.display = "none";
+          }
+        }, 250);
+      }
 
-      /* Inline-review handoff: stash data in appState, then route to Review page.
-       * worker is blocked on threading.Event waiting for api.submit_review(...). */
-      window.bus.on("workflow:show-review", (payload) => {
-        window.appState.review = payload || { rows: [] };
-        window.appState.reviewDecisions =
-          (payload && payload.rows || []).map(() => "skip");
-        // visually flash the rail Review badge + switch
-        const railReview = document.querySelector('.rail-item[data-page="review"]');
-        if (railReview) {
-          const badge = railReview.querySelector(".badge");
-          if (badge) badge.textContent = String((payload && payload.count) || 0);
+      function tick() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        document.getElementById("topbar-time").textContent =
+          `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        document.getElementById("sb-date").textContent =
+          `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      }
+      tick();
+      setInterval(tick, 30 * 1000);
+    })();
+
+    /* ============ CTA ============ */
+    (() => {
+      document.getElementById("cta-run").addEventListener("click", async () => {
+        const api = window.pywebview && window.pywebview.api;
+        if (api && api.run_full_pipeline) {
+          const result = await api.run_full_pipeline();
+          if (result && !result.started) {
+            window.showSimpleAlert?.("提示", `工作流已在运行: ${result.reason || ""}`);
+          }
+        } else {
+          const html = await window.loadModal("login-wait");
+          window.showModal(html);
         }
-        window.router.load("review");
       });
+    })();
 
-      window.bus.on("workflow:done", ({ stage, duration_sec }) => {
-        window.appState.running = false;
-        updateTopbarStatus("done", `${stage} ✓`);
-        window.appendLogLine({
-          tag: "run",
-          line: `── ${stage} done in ${duration_sec}s ──`,
-          level: "ok",
-        });
-      });
-
-      window.bus.on("workflow:failed", ({ stage, error, traceback }) => {
-        window.appState.running = false;
-        updateTopbarStatus("fail", `${stage} ✗`);
-        window.appendLogLine({
-          tag: "run",
-          line: `── ${stage} FAILED: ${error} ──`,
-          level: "fail",
-        });
-        if (traceback) {
-          window.appendLogLine({ tag: "traceback", line: traceback, level: "fail" });
-        }
-        // visible alert so user notices even when not looking at log panel
-        showSimpleAlert(
-          `工作流失败 — ${stage}`,
-          `${error}\n\n详情见 Home 页实时日志(可在「关于」一键打包发我)`
-        );
-      });
-
-      // ----- topbar status sync (was hardcoded 'idle') ------------------
-      window.bus.on("workflow:started", () => {
-        updateTopbarStatus("active", "starting...");
-      });
-      window.bus.on("workflow:stage", ({ stage, status }) => {
-        if (status === "running") updateTopbarStatus("active", stage);
-        else if (status === "done") updateTopbarStatus("ok", `${stage} ✓`);
-        else if (status === "failed") updateTopbarStatus("fail", `${stage} ✗`);
-      });
-      window.bus.on("workflow:show-login",  () => updateTopbarStatus("warn", "等待登录"));
-      window.bus.on("workflow:show-manual", () => updateTopbarStatus("warn", "等待手动确认"));
-      window.bus.on("workflow:show-review", () => updateTopbarStatus("warn", "等待 Y/N"));
+    /* ============ workflow event bus (Python → JS) ============ */
+    (() => {
+      const STAGE_DEFAULTS = ["scrape", "review", "process", "invite", "fill"];
 
       function updateTopbarStatus(kind, text) {
         const dot = document.getElementById("topbar-stage-dot");
@@ -358,14 +351,126 @@
         if (!dot || !txt) return;
         dot.className = "dot dot-" + ({
           active: "active", ok: "ok", warn: "warn",
-          fail: "fail",   done: "ok", pending: "pending",
+          fail: "fail", done: "ok", pending: "pending",
         }[kind] || "pending");
         txt.textContent = text;
       }
+      function setRunChip(kind, text) {
+        const chip = document.getElementById("log-state-chip");
+        if (chip) chip.innerHTML = `<span class="dot dot-${kind}"></span><span>${text}</span>`;
+        const sbDot = document.getElementById("sb-state-dot");
+        const sbText = document.getElementById("sb-state-text");
+        if (sbDot) sbDot.className = `dot dot-${kind}`;
+        if (sbText) sbText.textContent = text;
+      }
+
+      window.bus.on("workflow:started", () => {
+        window.appState.running = true;
+        window.appState.logLines = [];
+        document.getElementById("log-body").innerHTML = "";
+        STAGE_DEFAULTS.forEach((s) => { window.setStepStatus(s, null); window.setStepSub(s, "待开始"); });
+        window.setDrawerOpen(true);
+        document.getElementById("log-drawer").dataset.running = "true";
+        updateTopbarStatus("active", "starting...");
+        setRunChip("active", "running");
+        window.appendLogLine({ tag: "run", line: "── workflow started ──", level: "ok" });
+        const cta = document.getElementById("cta-run");
+        cta.disabled = true;
+        cta.innerHTML = '<i class="ph ph-circle-notch"></i><span>运行中...</span>';
+      });
+
+      window.bus.on("workflow:stage", ({ stage, status }) => {
+        window.setStepStatus(stage, status);
+        if (status === "running") {
+          updateTopbarStatus("active", stage);
+          window.setStepSub(stage, "运行中...");
+          window.router.loadStage(stage);          // auto-follow
+        } else if (status === "done") {
+          updateTopbarStatus("ok", `${stage} ✓`);
+        } else if (status === "failed") {
+          updateTopbarStatus("fail", `${stage} ✗`);
+          window.setStepSub(stage, "失败");
+        }
+      });
+
+      window.bus.on("workflow:log", (entry) => window.appendLogLine(entry));
+
+      window.bus.on("workflow:show-login", async () => {
+        updateTopbarStatus("warn", "等待登录");
+        window.showModal(await window.loadModal("login-wait"));
+      });
+      window.bus.on("workflow:show-manual", async (msg) => {
+        updateTopbarStatus("warn", "等待手动确认");
+        window.showModal(await window.loadModal("manual-confirm"));
+        const el = document.getElementById("modal-manual-msg");
+        if (el && msg && msg.text) el.textContent = msg.text;
+      });
+
+      window.bus.on("workflow:show-review", (payload) => {
+        window.appState.review = payload || { rows: [] };
+        window.appState.reviewDecisions = (payload && payload.rows || []).map(() => "skip");
+        window.setStepStatus("review", "waiting");
+        window.setStepSub("review", `⏸ 0/${(payload && payload.count) || 0} 待 Y/N`);
+        updateTopbarStatus("warn", "等待 Y/N");
+        window.router.loadStage("review", true);
+      });
+
+      /* structured summaries → stepper subs + panels */
+      window.bus.on("scrape:summary", (s) => {
+        window.appState.summaries.scrape = s;
+        window.setStepSub("scrape", `✓ ${s.total} 单`);
+        const parts = Object.entries(s.by_region || {}).map(([k, v]) => `${k} ${v}`);
+        document.getElementById("sb-regions").textContent =
+          parts.length ? `${parts.join(" · ")} · 总 ${s.total}` : "今日未抓取";
+        if (window.appState.currentStage === "scrape") window.router.loadStage("scrape", true);
+      });
+      window.bus.on("process:summary", (s) => {
+        window.appState.summaries.process = s;
+        const acc = (s.accepted || []).length;
+        window.setStepSub("process", `✓ 接 ${acc} 单`);
+        if (window.appState.currentStage === "process") window.router.loadStage("process", true);
+      });
+      window.bus.on("invite:summary", (s) => {
+        window.appState.summaries.invite = s;
+        const invited = (s.counts && s.counts.invited) || 0;
+        window.setStepSub("invite", `✓ 邀 ${invited} 人`);
+        if (window.appState.currentStage === "invite") window.router.loadStage("invite", true);
+      });
+
+      window.bus.on("workflow:done", ({ stage, duration_sec }) => {
+        window.appState.running = false;
+        document.getElementById("log-drawer").dataset.running = "false";
+        setRunChip("ok", "done");
+        updateTopbarStatus("done", `${stage} ✓`);
+        window.appendLogLine({ tag: "run", line: `── ${stage} done in ${duration_sec}s ──`, level: "ok" });
+        const cta = document.getElementById("cta-run");
+        cta.disabled = false;
+        cta.innerHTML = '<i class="ph ph-play-fill"></i><span>开始今日工作流</span>';
+        if (stage === "full") {
+          // hand off to ⑤ fill: auto dry-run with remembered path
+          window.appState.pendingAutoFill = true;
+          window.setStepSub("fill", "待确认同步");
+          window.setStepStatus("fill", "waiting");
+          window.router.loadStage("fill", true);
+        }
+      });
+
+      window.bus.on("workflow:failed", ({ stage, error, traceback }) => {
+        window.appState.running = false;
+        document.getElementById("log-drawer").dataset.running = "false";
+        setRunChip("fail", "failed");
+        updateTopbarStatus("fail", `${stage} ✗`);
+        window.appendLogLine({ tag: "run", line: `── ${stage} FAILED: ${error} ──`, level: "fail" });
+        if (traceback) window.appendLogLine({ tag: "traceback", line: traceback, level: "fail" });
+        const cta = document.getElementById("cta-run");
+        cta.disabled = false;
+        cta.innerHTML = '<i class="ph ph-play-fill"></i><span>开始今日工作流</span>';
+        showSimpleAlert(`工作流失败 — ${stage}`,
+          `${error}\n\n详情见底部日志(设置→数据 可一键打包发我)`);
+      });
     })();
 
-    /* ------ global: any [data-open-path] element opens that path in Explorer.
-     * Works on every page (event delegation on document). ------ */
+    /* ============ global open-path delegation ============ */
     document.addEventListener("click", async (e) => {
       const el = e.target.closest("[data-open-path]");
       if (!el) return;
@@ -378,7 +483,7 @@
       if (r && !r.ok) window.showSimpleAlert?.("打开失败", r.error || "未知错误");
     });
 
-    /* tiny simple alert (used by help) */
+    /* ============ simple alert ============ */
     function showSimpleAlert(title, body) {
       window.showModal(`
         <div class="modal-backdrop" onclick="this.remove()">
@@ -393,6 +498,9 @@
       `);
     }
     window.showSimpleAlert = showSimpleAlert;
+
+    /* ============ boot ============ */
+    window.router.loadStage("scrape");
   </script>
 </body>
 </html>

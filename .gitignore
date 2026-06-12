@@ -34,3 +34,4 @@ logs/
 # Secrets / local config
 config/secrets.yaml
 .env
+data/.gui-state.json

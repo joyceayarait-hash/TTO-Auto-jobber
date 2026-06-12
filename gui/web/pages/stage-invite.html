@@ -1,0 +1,91 @@
+<!-- ④ 邀请 — 邀请结果 + 仅邀请补跑 -->
+<div class="panel-toolbar">
+  <span class="panel-meta" id="iv-meta">本次会话还未邀请</span>
+  <div class="panel-toolbar-spacer"></div>
+  <div class="summary-chips" id="iv-chips"></div>
+  <button class="btn btn-sm" id="iv-run-only"
+          title="跳过抓取/审核,直接为今天已接的项目邀请达人">
+    <i class="ph ph-arrow-clockwise"></i> 仅邀请(今日已接)
+  </button>
+</div>
+
+<div class="section-fill">
+  <div class="empty-state" id="iv-empty">
+    <i class="ph ph-user-plus"></i>
+    <div>还没有邀请记录</div>
+    <div class="t-caption">执行完成后自动按达人池邀请;也可点右上「仅邀请」单独补跑</div>
+  </div>
+  <table class="table" id="iv-table" style="display:none;">
+    <thead>
+      <tr>
+        <th style="width: 32px;">#</th>
+        <th>项目</th>
+        <th style="width: 110px; text-align:center;">邀请 / 名额</th>
+        <th>备注</th>
+      </tr>
+    </thead>
+    <tbody id="iv-tbody"></tbody>
+  </table>
+</div>
+
+<script>
+  (() => {
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+      }[c]));
+    }
+
+    document.getElementById("iv-run-only").addEventListener("click", async () => {
+      const api = window.pywebview && window.pywebview.api;
+      if (!api || !api.run_invite_only) {
+        window.showSimpleAlert?.("提示", "未连接 Python 后端");
+        return;
+      }
+      const result = await api.run_invite_only();
+      if (result && !result.started) {
+        window.showSimpleAlert?.("提示", `工作流已在运行: ${result.reason || ""}`);
+      }
+    });
+
+    const s = window.appState.summaries.invite;
+    if (!s) return;
+
+    const counts = s.counts || {};
+    const projects = s.projects || [];
+    const invitedTotal = counts.invited || 0;
+    document.getElementById("iv-meta").textContent = `共发出 ${invitedTotal} 个邀请`;
+
+    const CHIP_STYLE = {
+      invited: "chip-ok",
+      creator_not_found: "chip-warn",
+      creator_disabled: "chip-muted",
+      creator_already_invited: "chip-muted",
+    };
+    document.getElementById("iv-chips").innerHTML =
+      Object.entries(counts)
+        .filter(([k]) => !k.startsWith("skipped:"))
+        .slice(0, 5)
+        .map(([k, v]) => `<span class="chip ${CHIP_STYLE[k] || "chip-muted"}">${esc(k)} ${v}</span>`)
+        .join("");
+
+    if (projects.length) {
+      document.getElementById("iv-empty").style.display = "none";
+      document.getElementById("iv-table").style.display = "table";
+      document.getElementById("iv-tbody").innerHTML = projects.map((p, i) => {
+        const full = p.quota > 0 && p.invited >= p.quota;
+        const ratioCls = full ? "rate-high" : (p.invited > 0 ? "rate-mid" : "rate-low");
+        return `
+          <tr>
+            <td><span class="t-caption" style="opacity:0.5;">${String(i + 1).padStart(2, "0")}</span></td>
+            <td style="font-weight:500; color: var(--paper-2);">${esc(p.name || "")}</td>
+            <td style="text-align:center;">
+              <span class="rate ${ratioCls}">${p.invited} / ${p.quota}</span>
+            </td>
+            <td class="t-caption" style="color: var(--gray-3);">${esc(p.skipped_reason || "")}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+  })();
+</script>

@@ -9,14 +9,15 @@
 /* ============================================================
  *  app shell
  * ============================================================ */
+/* v3: no left rail — single column: topbar / center / statusbar */
 .app {
   display: grid;
-  grid-template-columns: var(--rail-w) 1fr;
+  grid-template-columns: 1fr;
   grid-template-rows: var(--topbar-h) 1fr var(--status-h);
   grid-template-areas:
-    "topbar  topbar"
-    "rail    center"
-    "status  status";
+    "topbar"
+    "center"
+    "status";
   height: 100vh;
   width: 100vw;
   position: relative;
@@ -468,7 +469,10 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
 }
 .table tbody tr { transition: background var(--tx-fast); }
-.table tbody tr:hover td { background: rgba(255, 255, 255, 0.03); }
+.table tbody tr:hover td { background: rgba(255, 255, 255, 0.025); }
+/* signature: accent bar slides in on the left edge of the hovered row */
+.table tbody td:first-child { box-shadow: inset 0 0 0 transparent; transition: box-shadow var(--tx-base); }
+.table tbody tr:hover td:first-child { box-shadow: inset 2px 0 0 rgba(219, 53, 64, 0.65); }
 
 /* ============================================================
  *  utility
@@ -487,10 +491,257 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: var(--s-6);
+  padding: var(--s-7) var(--s-6);
   color: var(--gray-3);
   font-size: var(--fs-body);
   gap: var(--s-3);
   text-align: center;
+  flex: 1;
 }
-.empty-state i { font-size: 36px; color: var(--gray-2); }
+/* icon floats on a soft pool of light */
+.empty-state i {
+  font-size: 40px;
+  color: var(--gray-2);
+  position: relative;
+  margin-bottom: var(--s-1);
+}
+.empty-state i::after {
+  content: "";
+  position: absolute;
+  inset: -26px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(219, 53, 64, 0.09) 0%, transparent 68%);
+  filter: blur(10px);
+  z-index: -1;
+}
+.empty-state > div:first-of-type {
+  color: var(--paper-1);
+  font-weight: var(--fw-medium);
+}
+
+/* ============================================================
+ *  v5 STAGE-CENTRIC — stepper / glow ring / stage host / log drawer
+ * ============================================================ */
+
+/* ---- stepper (workflow command bar) --------------------------- */
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, transparent 100%);
+  flex-shrink: 0;
+  min-height: 64px;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-4);
+  border-radius: 11px;
+  cursor: pointer;
+  position: relative;
+  background: transparent;
+  transition: background var(--tx-base), transform var(--tx-base);
+}
+/* L1: hover sheen */
+.step:hover { background: var(--glass-interactive); }
+
+.step .step-num {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+  letter-spacing: 0.05em;
+}
+.step .step-text { display: flex; flex-direction: column; line-height: 1.3; }
+.step .step-name { font-size: var(--fs-body); font-weight: var(--fw-medium); color: var(--paper-1); }
+.step .step-sub  { font-size: 10px; color: var(--gray-3); white-space: nowrap; letter-spacing: 0.01em; }
+.step .step-dot  { margin-left: 2px; }
+
+/* ---- L2: selected — the rotating glow ring --------------------- */
+.step.is-current {
+  background: rgba(255, 255, 255, 0.04);
+  transform: translateY(-1px);
+}
+/* 1px gradient ring, carved with a mask so only the rim lights up */
+.step.is-current::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 12px;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--glow-angle),
+    transparent 0deg,
+    var(--glow-ring-b) 14deg,
+    var(--glow-ring-a) 26deg,
+    var(--glow-ring-b) 38deg,
+    transparent 52deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation: glow-spin var(--glow-speed) linear infinite;
+  pointer-events: none;
+}
+/* diffuse halo behind the rim — the "dynamic island" softness */
+.step.is-current::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 15px;
+  background: conic-gradient(
+    from var(--glow-angle),
+    transparent 0deg,
+    var(--glow-ring-b) 14deg,
+    var(--glow-ring-a) 26deg,
+    var(--glow-ring-b) 38deg,
+    transparent 52deg,
+    transparent 360deg
+  );
+  filter: blur(16px);
+  opacity: 0.7;
+  animation: glow-spin var(--glow-speed) linear infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* L3: running — ring synced + breathing accent halo on top */
+.step.is-running.is-current::after,
+.step.is-running::after {
+  opacity: 0.5;
+  animation: glow-spin var(--glow-speed) linear infinite,
+             breathe 4s var(--ease-out) infinite;
+}
+
+/* run-state text tints */
+.step.is-running .step-sub { color: var(--accent); }
+.step.is-done    .step-sub { color: var(--ok); }
+.step.is-waiting .step-sub { color: var(--warn); }
+.step.is-failed  .step-sub { color: var(--fail); }
+
+/* connector — thin line instead of caret icon */
+.step-arrow {
+  width: 18px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+  flex-shrink: 0;
+  font-size: 0;          /* hides the phosphor glyph if present */
+  color: transparent;
+  overflow: hidden;
+}
+
+.stepper-spacer { flex: 1; }
+
+/* ---- stage host ------------------------------------------------ */
+.stage-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.stage-host > * { animation: fade-up var(--tx-slow) both; }
+
+/* stage panel toolbar */
+.panel-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-5);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+.panel-toolbar .panel-title {
+  font-size: var(--fs-h2);
+  font-weight: var(--fw-semibold);
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  letter-spacing: -0.003em;
+}
+.panel-toolbar .panel-title i { color: var(--gray-3); font-size: 15px; }
+.panel-toolbar .panel-meta { font-size: var(--fs-caption); color: var(--gray-3); }
+.panel-toolbar-spacer { flex: 1; }
+
+/* ---- log drawer — status strip, not a debug bar ----------------- */
+.log-drawer {
+  flex-shrink: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(0, 0, 0, 0.20);
+  position: relative;
+  overflow: hidden;
+}
+/* running pulse: a faint light streak slides along the top hairline */
+.log-drawer[data-running="true"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 0;
+  width: 25%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(219, 53, 64, 0.65), transparent);
+  animation: pulse-line 3.2s var(--ease-out) infinite;
+  pointer-events: none;
+}
+.log-drawer-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 34px;
+  padding: 0 var(--s-3);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background var(--tx-fast);
+}
+.log-drawer-bar:hover { background: var(--glass-interactive); }
+.log-drawer-bar > i { color: var(--gray-3); font-size: 13px; transition: transform var(--tx-base); }
+.log-preview {
+  flex: 1;
+  font-size: var(--fs-caption);
+  color: var(--gray-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.log-drawer-body {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height var(--tx-slow);
+}
+.log-drawer[data-open="true"] .log-drawer-body { max-height: 220px; }
+.log-drawer .log-body {
+  height: 212px;
+  overflow-y: auto;
+  padding: var(--s-2) var(--s-4) var(--s-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  line-height: 1.7;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+/* summary chips row used by stage panels */
+.summary-chips {
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* takeover layer base */
+.takeover {
+  background: var(--bg-solid-1);
+  overflow-y: auto;
+}
+.takeover .page-header { padding-right: 56px; }
+
+/* ---- stage / takeover transitions ------------------------------ */
+.stage-leaving > * { animation: fade-out-up 150ms var(--ease-out) both !important; }
+.takeover-leave    { animation: fade-out-up 180ms var(--ease-out) both; }
