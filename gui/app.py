@@ -12,7 +12,6 @@ custom title-bar controls (min/max/close) to native window operations.
 from __future__ import annotations
 
 import sys
-import threading
 
 import webview
 
@@ -42,9 +41,13 @@ def main() -> int:
         height=780,
         min_size=(960, 640),
         frameless=True,
-        easy_drag=False,  # we use the CSS -webkit-app-region drag region on .topbar
+        # easy_drag=False because we declare the drag region explicitly via
+        # the `pywebview-drag-region` class on .topbar (see index.html).
+        easy_drag=False,
         background_color="#0E0E12",
-        text_select=False,
+        # text selection ON so users can copy log lines / paths.
+        # Chrome areas (topbar/rail/statusbar) opt out via CSS user-select.
+        text_select=True,
         zoomable=False,
     )
     api._bind_window(window)

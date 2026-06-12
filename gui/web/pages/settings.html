@@ -258,14 +258,28 @@
         <div class="settings-field">
           <div class="settings-field-label">数据目录</div>
           <div class="settings-field-control">
-            <input class="input" value="C:\projects\tiktok-one-auto\data" readonly />
-            <button class="btn btn-sm"><i class="ph ph-folder-open"></i> 打开</button>
+            <input class="input" value="data" readonly />
+            <button class="btn btn-sm" data-open-path="data">
+              <i class="ph ph-folder-open"></i> 打开
+            </button>
           </div>
         </div>
         <div class="settings-field">
           <div class="settings-field-label">备份目录</div>
           <div class="settings-field-control">
             <input class="input" value="data\tracking-backups" readonly />
+            <button class="btn btn-sm" data-open-path="data/tracking-backups">
+              <i class="ph ph-folder-open"></i> 打开
+            </button>
+          </div>
+        </div>
+        <div class="settings-field">
+          <div class="settings-field-label">日志目录</div>
+          <div class="settings-field-control">
+            <input class="input" value="data\logs" readonly />
+            <button class="btn btn-sm" data-open-path="data/logs">
+              <i class="ph ph-folder-open"></i> 打开
+            </button>
           </div>
         </div>
       </section>
@@ -290,11 +304,14 @@
         <div class="settings-section-title">诊断</div>
         <div class="settings-field">
           <div>
-            <div class="settings-field-label">打包最近 3 次运行日志</div>
-            <div class="settings-field-help">遇到 bug 时把 zip 发我即可</div>
+            <div class="settings-field-label">打包诊断 zip(最近日志 + 快照 + 配置)</div>
+            <div class="settings-field-help">遇到 bug 时把 zip 发我即可,不含 API key</div>
           </div>
           <div class="settings-field-control">
-            <button class="btn"><i class="ph ph-package"></i> 一键打包诊断 zip</button>
+            <button class="btn" id="pack-logs-btn">
+              <i class="ph ph-package"></i> 一键打包诊断 zip
+            </button>
+            <span class="t-caption" id="pack-logs-result"></span>
           </div>
         </div>
       </section>
@@ -348,6 +365,30 @@
         const tab = item.dataset.tab;
         panels.forEach(p => p.hidden = p.dataset.panel !== tab);
       });
+    });
+
+    const api = () => window.pywebview && window.pywebview.api;
+    /* [data-open-path] clicks are handled globally in index.html */
+
+    /* pack diagnostics zip: feedback inline + auto-open the folder */
+    const packBtn = document.getElementById("pack-logs-btn");
+    const packResult = document.getElementById("pack-logs-result");
+    packBtn?.addEventListener("click", async () => {
+      if (!api()) { window.showSimpleAlert?.("提示", "未连接 Python 后端"); return; }
+      packBtn.disabled = true;
+      packResult.textContent = "打包中...";
+      try {
+        const r = await api().pack_logs();
+        if (r && r.ok) {
+          packResult.textContent = `✓ 已打包 ${r.files} 个文件`;
+          await api().open_path(r.path);   // Explorer opens with zip selected
+        } else {
+          packResult.textContent = "";
+          window.showSimpleAlert?.("打包失败", (r && r.error) || "未知错误");
+        }
+      } finally {
+        packBtn.disabled = false;
+      }
     });
   })();
 </script>

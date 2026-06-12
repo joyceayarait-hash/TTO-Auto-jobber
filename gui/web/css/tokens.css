@@ -287,3 +287,34 @@ a:hover { color: var(--accent); border-bottom-color: var(--accent); }
 @keyframes blink {
   50% { opacity: 0.3; }
 }
+
+/* ============================================================
+ *  text selection policy (window has text_select=True)
+ *  - chrome (topbar / rail / statusbar) + buttons: NOT selectable
+ *  - workspace content (log lines, tables, paths): selectable
+ * ============================================================ */
+.topbar, .rail, .statusbar,
+button, .btn, .btn-icon, .yn-btn, .rail-item,
+.settings-nav, .chip, .grade-chip {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.log-body, .log-line,
+.table td, .table th,
+.input, .textarea,
+.t-mono, .path-text {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.log-body { cursor: text; }
+
+/* clickable local path — used wherever a folder/file path is displayed */
+.path-link {
+  cursor: pointer;
+  border-bottom: 1px dashed var(--gray-2);
+  transition: color var(--tx-fast), border-color var(--tx-fast);
+}
+.path-link:hover {
+  color: var(--paper-2);
+  border-bottom-color: var(--paper-1);
+}

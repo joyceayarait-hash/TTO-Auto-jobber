@@ -3,7 +3,7 @@
      ============================================================ -->
 <div class="page-header">
   <h1>今日工作流</h1>
-  <span class="page-meta">· 2026-06-07</span>
+  <span class="page-meta" id="home-date"></span>
   <div class="page-header-spacer"></div>
   <span class="chip chip-muted" id="home-state-chip">
     <span class="dot dot-pending"></span>
@@ -64,6 +64,12 @@
     <span>开始今日工作流</span>
   </button>
   <div class="btn-meta">scrape → 审核 Y/N → process → invite · 跟踪表同步在 Tracking 页</div>
+  <div class="row gap-2" style="margin-top: var(--s-3);">
+    <button class="btn btn-sm" id="cta-invite-only" title="跳过 scrape/审核,直接为今天已接的项目邀请达人">
+      <i class="ph ph-user-plus"></i>
+      <span>仅邀请(今日已接)</span>
+    </button>
+  </div>
 </div>
 
 <!-- ============ Section 3: live log (fills) ============ -->
@@ -75,6 +81,10 @@
         <span class="dot dot-pending"></span>
         <span>idle</span>
       </span>
+      <button class="btn btn-sm" data-open-path="data/logs" title="打开日志目录">
+        <i class="ph ph-folder-open"></i>
+        <span>日志目录</span>
+      </button>
       <button class="btn btn-sm" id="log-clear-btn">
         <i class="ph ph-broom"></i>
         <span>清空</span>
@@ -97,6 +107,27 @@
       // browser preview — show login modal as demo
       const html = await window.loadModal("login-wait");
       window.showModal(html);
+    }
+  });
+
+  /* Live date in header */
+  (() => {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    document.getElementById("home-date").textContent =
+      `· ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  })();
+
+  /* Invite-only resume button */
+  document.getElementById("cta-invite-only")?.addEventListener("click", async () => {
+    const api = window.pywebview && window.pywebview.api;
+    if (api && api.run_invite_only) {
+      const result = await api.run_invite_only();
+      if (result && !result.started) {
+        window.showSimpleAlert?.("提示", `工作流已在运行: ${result.reason || ""}`);
+      }
+    } else {
+      window.showSimpleAlert?.("提示", "未连接 Python 后端");
     }
   });
 

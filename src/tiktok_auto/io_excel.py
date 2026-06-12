@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 REVIEW_COLUMNS = [
     "项目名",
     "品牌",
+    "评级",       # G.2d: A/B/C/D from brand-grades.xlsx, or NEW
+    "成功率",     # G.2d: 合作成功率 % (from brand-grades.xlsx; blank if unknown)
+    "投流率",     # G.2d: 投流率 %     (from brand-grades.xlsx; blank if unknown)
     "AI 类型",
     "AI 理由",
     "AI 置信度",
@@ -231,15 +234,45 @@ def _resolve_country(order: dict) -> str:
     ).strip()
 
 
-def _order_to_review_row(order: dict, history_db: Path | None) -> dict:
+def _order_to_review_row(
+    order: dict,
+    history_db: Path | None,
+    brand_grade_lookup: dict | None = None,
+) -> dict:
+    """Build one review-table row. If `brand_grade_lookup` is provided
+    (dict[normalized_brand, BrandGrade]), fill 评级 + 评分; unknown brands
+    get 评级='NEW' so the GUI can flag them for grading."""
     labels = order.get("_labels") or {}
     project_name = _resolve_project_name(order)
+    brand = _resolve_brand(order)
     same_count = 0
     if history_db is not None and history_db.exists() and project_name:
         same_count = history.same_name_count_in_window(history_db, project_name, days=7)
+
+    def _fmt_rate(v: float | None) -> str:
+        if v is None:
+            return ""
+        return str(int(v)) if v == int(v) else f"{v:.1f}"
+
+    grade_str = ""
+    success_str = ""
+    delivery_str = ""
+    if brand_grade_lookup is not None:
+        from .brand_grades import lookup_grade
+        bg = lookup_grade(brand, brand_grade_lookup)
+        if bg is None:
+            grade_str = "NEW"
+        else:
+            grade_str = bg.grade
+            success_str = _fmt_rate(bg.success_rate)
+            delivery_str = _fmt_rate(bg.delivery_rate)
+
     return {
         "项目名": project_name,
-        "品牌": _resolve_brand(order),
+        "品牌": brand,
+        "评级": grade_str,
+        "成功率": success_str,
+        "投流率": delivery_str,
         "AI 类型": order.get("ai_category") or "",
         "AI 理由": order.get("ai_reason") or "",
         "AI 置信度": order.get("ai_confidence") or "",
@@ -274,10 +307,14 @@ def write_review_sheet(
 def _style_review_sheet(ws, row_count: int) -> None:
     from openpyxl.styles import Alignment, Font, PatternFill
 
+    # Layout (matches REVIEW_COLUMNS order):
+    # A=项目名 B=品牌 C=评级 D=成功率 E=投流率 F=AI 类型 G=AI 理由 H=AI 置信度
+    # I=TikTok 达人类别 J=国家 K=语言 L=名额 M=剩余时间
+    # N=描述(中文) O=描述(原文) P=7日同名次数 Q=accept R=notes S=region
     widths = {
-        "A": 22, "B": 14, "C": 14, "D": 36, "E": 10, "F": 24,
-        "G": 12, "H": 10, "I": 8, "J": 10, "K": 50, "L": 50,
-        "M": 12, "N": 10, "O": 24, "P": 10,
+        "A": 22, "B": 14, "C": 8,  "D": 8,  "E": 8,  "F": 14,
+        "G": 36, "H": 10, "I": 24, "J": 12, "K": 10, "L": 8,
+        "M": 10, "N": 50, "O": 50, "P": 12, "Q": 10, "R": 24, "S": 10,
     }
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
@@ -291,10 +328,16 @@ def _style_review_sheet(ws, row_count: int) -> None:
 
     accept_fill = PatternFill("solid", fgColor="FFF2CC")
     wrap_alignment = Alignment(wrap_text=True, vertical="top")
+    center_alignment = Alignment(horizontal="center", vertical="center")
     for row_idx in range(2, row_count + 2):
-        for col_letter in ("K", "L", "D", "O"):
+        # wrap multi-line text columns: AI 理由 / 描述(中文) / 描述(原文) / notes
+        for col_letter in ("G", "N", "O", "R"):
             ws[f"{col_letter}{row_idx}"].alignment = wrap_alignment
-        ws[f"N{row_idx}"].fill = accept_fill
+        # center the grade/rate chip columns for visual balance
+        for col_letter in ("C", "D", "E"):
+            ws[f"{col_letter}{row_idx}"].alignment = center_alignment
+        # yellow-highlight the accept column
+        ws[f"Q{row_idx}"].fill = accept_fill
 
 
 # ---------- M5: fill_tracking_sheet ----------

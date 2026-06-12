@@ -19,6 +19,7 @@ Thumbs.db
 
 # Project data (user-private)
 data/creators.xlsx
+data/brand-grades.xlsx
 data/orders/
 data/reviews/
 data/history.sqlite

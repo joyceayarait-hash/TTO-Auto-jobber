@@ -20,7 +20,6 @@ import json
 import threading
 import traceback
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 _window = None
@@ -48,6 +47,11 @@ def emit(event: str, data: Any = None) -> None:
         _window.evaluate_js(js)
     except Exception:
         pass
+
+
+def _log(tag: str, line: str, level: str = "info") -> None:
+    """Shorthand for the very common workflow:log emit."""
+    emit("workflow:log", {"tag": tag, "line": line, "level": level})
 
 
 # ---------- public bridge surface --------------------------------------------
@@ -120,20 +124,20 @@ def _on_login_ready() -> None:
     global _login_event
     _login_event = threading.Event()
     emit("workflow:show-login", {})
-    emit("workflow:log", {"tag": "login", "line": "Waiting for you to log in...", "level": "info"})
+    _log("login", "Waiting for you to log in...", "info")
     _login_event.wait()
     _login_event = None
-    emit("workflow:log", {"tag": "login", "line": "Login confirmed.", "level": "ok"})
+    _log("login", "Login confirmed.", "ok")
 
 
 def _on_manual_step(message: str) -> None:
     global _manual_event
     _manual_event = threading.Event()
     emit("workflow:show-manual", {"text": str(message)})
-    emit("workflow:log", {"tag": "manual", "line": f"Waiting: {message}", "level": "warn"})
+    _log("manual", f"Waiting: {message}", "warn")
     _manual_event.wait()
     _manual_event = None
-    emit("workflow:log", {"tag": "manual", "line": "Manual step confirmed.", "level": "ok"})
+    _log("manual", "Manual step confirmed.", "ok")
 
 
 # ---------- pipeline stages --------------------------------------------------
@@ -167,10 +171,10 @@ def _run_full_pipeline() -> None:
     """Full pipeline: scrape → review (inline UI) → process → invite.
     Fill is skipped (it's a separate op needing tracking xlsx selection)."""
     global _review_event, _review_payload
-    from tiktok_auto import config, history, io_excel, paths as auto_paths
-    from tiktok_auto.match import build_today_plans, load_creator_pool
+    from tiktok_auto import config, history, io_excel
+    from tiktok_auto import paths as auto_paths
     from tiktok_auto.models import Assignment, ReviewedOrder
-    from tiktok_auto.scrape import process_decisions, process_invites, scrape_pending
+    from tiktok_auto.scrape import process_decisions, scrape_pending
 
     started_at = datetime.now()
     try:
@@ -188,11 +192,12 @@ def _run_full_pipeline() -> None:
         with open(orders_path, encoding="utf-8") as f:
             orders = json.load(f)
         emit("workflow:stage", {"stage": "scrape", "status": "done"})
-        emit("workflow:log", {"tag": "scrape", "line": f"Wrote {orders_path.name} · {len(orders)} orders", "level": "ok"})
+        _log("scrape", f"Wrote {orders_path.name} · {len(orders)} orders", "ok")
 
         if not orders:
-            emit("workflow:log", {"tag": "run", "line": "No orders today. Pipeline complete.", "level": "info"})
-            emit("workflow:done", {"stage": "full", "duration_sec": round((datetime.now() - started_at).total_seconds(), 1)})
+            _log("run", "No orders today. Pipeline complete.", "info")
+            elapsed = round((datetime.now() - started_at).total_seconds(), 1)
+            emit("workflow:done", {"stage": "full", "duration_sec": elapsed})
             return
 
         # ----- STAGE 2: REVIEW (GUI-inline) ---------------------------------
@@ -200,20 +205,37 @@ def _run_full_pipeline() -> None:
         history_db = auto_paths.resolve_from_root(
             (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
         )
-        review_rows = [io_excel._order_to_review_row(o, history_db) for o in orders]
+
+        # Brand grades (G.2d): load once; missing file → empty dict → all NEW
+        from tiktok_auto.brand_grades import load_brand_grades
+        brand_grades_path = auto_paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("brand_grades") or "data/brand-grades.xlsx"
+        )
+        brand_grade_lookup = load_brand_grades(
+            brand_grades_path, on_progress=progress("grades"),
+        )
+
+        review_rows = [
+            io_excel._order_to_review_row(o, history_db, brand_grade_lookup)
+            for o in orders
+        ]
 
         _review_event = threading.Event()
         _review_payload = {}
         emit("workflow:show-review", {"rows": review_rows, "count": len(review_rows)})
-        emit("workflow:log", {"tag": "review", "line": f"{len(review_rows)} orders awaiting Y/N...", "level": "info"})
+        _log("review", f"{len(review_rows)} orders awaiting Y/N...", "info")
         _review_event.wait()
         decisions: list[str] = _review_payload.get("decisions") or []
         _review_event = None
         if _cancel_event is not None and _cancel_event.is_set():
-            emit("workflow:log", {"tag": "run", "line": "Cancelled at review.", "level": "warn"})
+            _log("run", "Cancelled at review.", "warn")
             return
 
-        # build ReviewedOrder objects, preserving region + labels for process
+        # build ReviewedOrder objects, preserving region + labels for process.
+        # CRITICAL: raw must be the FULL review-row dict (same shape as a CLI
+        # review-xlsx record) — collection writing pulls 名额/AI 类型/国家/语言/
+        # 描述 from raw.get(...). A minimal raw silently blanks those columns,
+        # which then zeroes invite quotas (quota = 名额 - already_invited).
         reviewed: list[ReviewedOrder] = []
         labels_by_name: dict[str, dict] = {}
         for i, order in enumerate(orders):
@@ -222,11 +244,7 @@ def _run_full_pipeline() -> None:
                 decision = "skip"
             pname = io_excel._resolve_project_name(order)
             brand = io_excel._resolve_brand(order)
-            raw = {
-                "项目名": pname,
-                "品牌": brand,
-                "region": str(order.get("_region_slug") or ""),
-            }
+            raw = dict(review_rows[i])  # full review row incl. 名额/region/etc
             reviewed.append(ReviewedOrder(
                 project_name=pname, brand=brand, decision=decision, notes="", raw=raw,
             ))
@@ -235,11 +253,13 @@ def _run_full_pipeline() -> None:
         n_acc = sum(1 for r in reviewed if r.decision == "accept")
         n_rej = sum(1 for r in reviewed if r.decision == "reject")
         emit("workflow:stage", {"stage": "review", "status": "done"})
-        emit("workflow:log", {"tag": "review", "line": f"Decisions: {n_acc} accept / {n_rej} reject / {len(reviewed) - n_acc - n_rej} skip", "level": "ok"})
+        n_skip = len(reviewed) - n_acc - n_rej
+        _log("review", f"Decisions: {n_acc} accept / {n_rej} reject / {n_skip} skip", "ok")
 
         if n_acc == 0 and n_rej == 0:
-            emit("workflow:log", {"tag": "run", "line": "Nothing to process (no accepts/rejects). Stopping.", "level": "info"})
-            emit("workflow:done", {"stage": "full", "duration_sec": round((datetime.now() - started_at).total_seconds(), 1)})
+            _log("run", "Nothing to process (no accepts/rejects). Stopping.", "info")
+            elapsed = round((datetime.now() - started_at).total_seconds(), 1)
+            emit("workflow:done", {"stage": "full", "duration_sec": elapsed})
             return
 
         # ----- STAGE 3: PROCESS --------------------------------------------
@@ -273,59 +293,113 @@ def _run_full_pipeline() -> None:
                 project_id=r.project_id,
             ))
         emit("workflow:stage", {"stage": "process", "status": "done"})
-        emit("workflow:log", {"tag": "process", "line": f"Accepted: {len(accepted_results)}. Collection: {month_xlsx.name}", "level": "ok"})
+        _log("process", f"Accepted: {len(accepted_results)}. Collection: {month_xlsx.name}", "ok")
 
         # ----- STAGE 4: INVITE ---------------------------------------------
         if not accepted_results:
-            emit("workflow:log", {"tag": "invite", "line": "No accepts today — skipping invite.", "level": "info"})
+            _log("invite", "No accepts today — skipping invite.", "info")
         else:
             try:
-                emit("workflow:stage", {"stage": "invite", "status": "running"})
-                creators_xlsx = auto_paths.resolve_from_root(
-                    (cfg.get("paths") or {}).get("creators_db") or "data/creators.xlsx"
-                )
-                invite_cfg = cfg.get("invite") or {}
-                sheet_to_country = invite_cfg.get("creator_sheets") or {}
-                pool = load_creator_pool(creators_xlsx, sheet_to_country, on_progress=progress("invite"))
-                # collection rows from THIS month, filtered to today
-                import pandas as pd
-                if month_xlsx.exists():
-                    df = pd.read_excel(month_xlsx, sheet_name="accepted")
-                    collection_rows = df.to_dict("records")
-                else:
-                    collection_rows = []
-                plans = build_today_plans(
-                    collection_rows, pool, history_db, invite_cfg,
-                    on_progress=progress("invite"),
-                )
-                if any(p.all_picks or p.quota_remaining > 0 for p in plans):
-                    process_invites(
-                        plans, cfg, history_db,
-                        on_progress=progress("invite"),
-                        on_login_ready=_on_login_ready,
-                        on_manual_step=_on_manual_step,
-                    )
-                    counts: dict[str, int] = {}
-                    for p in plans:
-                        for s in p.creator_status.values():
-                            counts[s] = counts.get(s, 0) + 1
-                    summary = ", ".join(f"{k}={v}" for k, v in counts.items())
-                    emit("workflow:log", {"tag": "invite", "line": f"Status: {summary}", "level": "ok"})
-                else:
-                    emit("workflow:log", {"tag": "invite", "line": "No actionable plans.", "level": "info"})
-                emit("workflow:stage", {"stage": "invite", "status": "done"})
+                _invite_stage(cfg, history_db)
             except Exception as inv_exc:
                 emit("workflow:stage", {"stage": "invite", "status": "failed"})
-                emit("workflow:log", {"tag": "invite", "line": f"Invite stage failed: {inv_exc}", "level": "fail"})
+                _log("invite", f"Invite stage failed: {inv_exc}", "fail")
+                _log("invite", traceback.format_exc(), "fail")
                 # do not propagate — process already succeeded
 
         # ----- DONE --------------------------------------------------------
         elapsed = round((datetime.now() - started_at).total_seconds(), 1)
-        emit("workflow:log", {"tag": "run", "line": f"Pipeline complete in {elapsed}s. Fill tracking from the Tracking page.", "level": "ok"})
+        _log("run", f"Pipeline complete in {elapsed}s. Fill tracking from the Tracking page.", "ok")
         emit("workflow:done", {"stage": "full", "duration_sec": elapsed})
     except Exception as exc:
         emit("workflow:failed", {
             "stage": "full", "error": str(exc), "traceback": traceback.format_exc(),
+        })
+
+
+def _invite_stage(cfg: dict, history_db) -> None:
+    """Shared INVITE stage. Used by the full pipeline AND the invite-only
+    entry. Reads today's accepted projects from the month collection xlsx,
+    builds plans against the creator pool, runs Playwright invites."""
+    from tiktok_auto import paths as auto_paths
+    from tiktok_auto.match import build_today_plans, load_creator_pool
+    from tiktok_auto.scrape import process_invites
+
+    progress = _progress_factory
+    emit("workflow:stage", {"stage": "invite", "status": "running"})
+
+    creators_xlsx = auto_paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("creators_db") or "data/creators.xlsx"
+    )
+    invite_cfg = cfg.get("invite") or {}
+    sheet_to_country = invite_cfg.get("creator_sheets") or {}
+    pool = load_creator_pool(
+        creators_xlsx, sheet_to_country, on_progress=progress("invite"),
+    )
+
+    accepted_dir = auto_paths.resolve_from_root(
+        (cfg.get("paths") or {}).get("accepted_dir") or "data/accepted"
+    )
+    month_xlsx = accepted_dir / f"{datetime.now().strftime('%Y-%m')}-accepted.xlsx"
+
+    import pandas as pd
+    if month_xlsx.exists():
+        df = pd.read_excel(month_xlsx, sheet_name="accepted")
+        collection_rows = df.to_dict("records")
+    else:
+        collection_rows = []
+    _log("invite", f"Collection: {month_xlsx.name} · {len(collection_rows)} row(s) total")
+
+    plans = build_today_plans(
+        collection_rows, pool, history_db, invite_cfg,
+        on_progress=progress("invite"),
+    )
+    _log("invite", f"Today's plans: {len(plans)} project(s)")
+
+    if any(p.all_picks or p.quota_remaining > 0 for p in plans):
+        process_invites(
+            plans, cfg, history_db,
+            on_progress=progress("invite"),
+            on_login_ready=_on_login_ready,
+            on_manual_step=_on_manual_step,
+        )
+        counts: dict[str, int] = {}
+        for p in plans:
+            for s in p.creator_status.values():
+                counts[s] = counts.get(s, 0) + 1
+        summary = ", ".join(f"{k}={v}" for k, v in counts.items())
+        _log("invite", f"Status: {summary}", "ok")
+    else:
+        _log("invite", "No actionable plans (no projects accepted today, "
+                       "or all quotas already filled).", "info")
+    emit("workflow:stage", {"stage": "invite", "status": "done"})
+
+
+def start_invite_only() -> dict:
+    """Run ONLY the invite stage for today's already-accepted projects.
+    Lets the user resume after a pipeline interruption without re-scraping."""
+    return _start_thread(_run_invite_only, name="invite")
+
+
+def _run_invite_only() -> None:
+    from tiktok_auto import config
+    from tiktok_auto import paths as auto_paths
+
+    started_at = datetime.now()
+    try:
+        emit("workflow:started", {"ts": started_at.isoformat(timespec="seconds")})
+        _log("run", "── invite-only run (today's accepted projects) ──")
+        cfg = config.load_runtime_config()
+        history_db = auto_paths.resolve_from_root(
+            (cfg.get("paths") or {}).get("history_db") or "data/history.sqlite"
+        )
+        _invite_stage(cfg, history_db)
+        elapsed = round((datetime.now() - started_at).total_seconds(), 1)
+        emit("workflow:done", {"stage": "invite", "duration_sec": elapsed})
+    except Exception as exc:
+        emit("workflow:stage", {"stage": "invite", "status": "failed"})
+        emit("workflow:failed", {
+            "stage": "invite", "error": str(exc), "traceback": traceback.format_exc(),
         })
 
 

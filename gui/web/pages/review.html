@@ -26,7 +26,10 @@
         <th style="width: 32px;">#</th>
         <th>项目名</th>
         <th style="width: 120px;">品牌</th>
-        <th style="width: 80px;">AI 类型</th>
+        <th style="width: 56px; text-align: center;">评级</th>
+        <th style="width: 64px; text-align: center;" title="合作成功率 %">成功率</th>
+        <th style="width: 64px; text-align: center;" title="投流率 %">投流率</th>
+        <th style="width: 92px;">AI 类型</th>
         <th style="width: 60px;">国家</th>
         <th style="width: 50px;">名额</th>
         <th style="width: 80px;">剩余</th>
@@ -65,14 +68,17 @@
         const pick = picks[i] || "skip";
         return `
           <tr data-row="${i}">
-            <td><span class="chip chip-muted">${String(i + 1).padStart(2, "0")}</span></td>
-            <td>${escapeHtml(r["项目名"] || "")}</td>
-            <td class="t-muted">${escapeHtml(r["品牌"] || "")}</td>
+            <td><span class="t-caption" style="opacity:0.5;">${String(i + 1).padStart(2, "0")}</span></td>
+            <td style="font-weight: 500; color: var(--paper-2);">${escapeHtml(r["项目名"] || "")}</td>
+            <td class="t-caption" style="color: var(--gray-3);">${escapeHtml(r["品牌"] || "")}</td>
+            <td style="text-align: center;">${renderGradeChip(r["评级"], r["成功率"], r["投流率"])}</td>
+            <td style="text-align: center;">${renderRate(r["成功率"])}</td>
+            <td style="text-align: center;">${renderRate(r["投流率"])}</td>
             <td><span class="chip">${escapeHtml(r["AI 类型"] || "?")}</span></td>
-            <td class="t-muted">${escapeHtml(r["国家"] || "")}</td>
-            <td>${escapeHtml(String(r["名额"] || ""))}</td>
-            <td class="t-muted">${escapeHtml(r["剩余时间"] || "")}</td>
-            <td class="t-muted" style="max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            <td class="t-caption" style="color: var(--gray-3);">${escapeHtml(r["国家"] || "")}</td>
+            <td style="font-weight: 500;">${escapeHtml(String(r["名额"] || ""))}</td>
+            <td class="t-caption" style="color: var(--gray-3);">${escapeHtml(r["剩余时间"] || "")}</td>
+            <td class="t-caption" style="color: var(--gray-3); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
               ${escapeHtml((r["描述(中文)"] || r["描述(原文)"] || "").slice(0, 80))}
             </td>
             <td>
@@ -91,6 +97,32 @@
       return String(s).replace(/[&<>"']/g, (c) => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
       }[c]));
+    }
+
+    function renderGradeChip(grade, success, delivery) {
+      const g = String(grade || "").trim();
+      if (!g) return '<span class="t-muted" style="opacity:0.4;">—</span>';
+      const known = ["A", "B", "C", "D", "NEW"].includes(g);
+      const cls = known ? `grade-${g}` : "grade-other";
+      const titleParts = [];
+      if (success)  titleParts.push(`合作成功率 ${success}%`);
+      if (delivery) titleParts.push(`投流率 ${delivery}%`);
+      if (g === "NEW") titleParts.push("未在评级表 — 待评");
+      const title = titleParts.length ? ` title="${escapeHtml(titleParts.join(' · '))}"` : "";
+      return `<span class="grade-chip ${cls}"${title}>${escapeHtml(g)}</span>`;
+    }
+
+    function renderRate(value) {
+      if (value === "" || value === null || value === undefined) {
+        return '<span class="rate rate-empty">—</span>';
+      }
+      const num = parseFloat(value);
+      let cls = "rate-mid";
+      if (!Number.isNaN(num)) {
+        if (num >= 60) cls = "rate-high";
+        else if (num < 20) cls = "rate-low";
+      }
+      return `<span class="rate ${cls}">${escapeHtml(String(value))}<span class="pct">%</span></span>`;
     }
 
     function setPick(rowIdx, pick) {

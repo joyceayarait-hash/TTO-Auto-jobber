@@ -3,6 +3,7 @@
 
 paths:
   creators_db: data/creators.xlsx              # M4 达人池(按地区 sheet)
+  brand_grades: data/brand-grades.xlsx         # G.2d 品牌评级表(A/B/C/D · 用户维护 · 定期更新)
   orders_dir: data/orders                      # M1 scrape JSON output
   reviews_dir: data/reviews                    # M2 审核表 xlsx
   accepted_dir: data/accepted                  # M3 收集表(按月一张 xlsx)

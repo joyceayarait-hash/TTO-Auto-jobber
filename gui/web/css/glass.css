@@ -203,6 +203,7 @@
   border-radius: var(--r-chip);
   line-height: 1.45;
   font-weight: var(--fw-medium);
+  white-space: nowrap;   /* never wrap chip text vertically */
 }
 .chip-muted   { background: transparent; color: var(--gray-3); }
 .chip-accent  {
@@ -213,6 +214,85 @@
 .chip-ok    { background: rgba(94, 166, 114, 0.12); border-color: rgba(94, 166, 114, 0.25); color: var(--ok); }
 .chip-warn  { background: rgba(181, 138, 62, 0.12); border-color: rgba(181, 138, 62, 0.25); color: var(--warn); }
 .chip-fail  { background: rgba(194, 72, 72, 0.12);  border-color: rgba(194, 72, 72, 0.25);  color: var(--fail); }
+.chip-info  { background: rgba(111, 139, 176, 0.14); border-color: rgba(111, 139, 176, 0.28); color: var(--info); }
+
+/* ============================================================
+ *  Grade chip — single-letter brand quality badge (A/B/C/D/NEW)
+ *  Used in the Review table; mapping:
+ *    A → ok green     (优质)
+ *    B → info blue    (良好)
+ *    C → warn orange  (一般)
+ *    D → fail red     (需关注)
+ *    NEW → accent red, OUTLINED to distinguish from D
+ * ============================================================ */
+.grade-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  border-radius: var(--r-chip);
+  border: 1px solid transparent;
+  line-height: 1;
+  white-space: nowrap;
+}
+.grade-A {
+  background: rgba(94, 166, 114, 0.18);
+  border-color: rgba(94, 166, 114, 0.40);
+  color: var(--ok);
+}
+.grade-B {
+  background: rgba(111, 139, 176, 0.18);
+  border-color: rgba(111, 139, 176, 0.40);
+  color: var(--info);
+}
+.grade-C {
+  background: rgba(181, 138, 62, 0.18);
+  border-color: rgba(181, 138, 62, 0.40);
+  color: var(--warn);
+}
+.grade-D {
+  background: rgba(194, 72, 72, 0.18);
+  border-color: rgba(194, 72, 72, 0.40);
+  color: var(--fail);
+}
+.grade-NEW {
+  background: transparent;
+  border-color: rgba(219, 53, 64, 0.55);
+  color: var(--accent);
+  border-style: dashed;
+}
+/* fallback for any unknown grade string */
+.grade-other {
+  background: var(--glass-interactive);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--gray-3);
+}
+
+/* ============================================================
+ *  Rate display (成功率 / 投流率) — baseline-aligned percent,
+ *  color-coded by value for scannability:
+ *    ≥60 → green (good partner)   20–60 → neutral   <20 → dimmed
+ * ============================================================ */
+.rate {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.rate .pct {
+  font-size: 10px;
+  color: var(--gray-3);
+  margin-left: 1px;
+  vertical-align: baseline;   /* keep % on the same baseline as digits */
+}
+.rate-high  { color: var(--ok); }
+.rate-mid   { color: var(--paper-1); }
+.rate-low   { color: var(--gray-3); }
+.rate-empty { color: var(--gray-3); opacity: 0.35; }
 
 .badge {
   display: inline-flex;

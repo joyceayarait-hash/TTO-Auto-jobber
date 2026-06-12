@@ -84,6 +84,11 @@ class Api:
         """Start the FULL pipeline: scrape → review → process → invite."""
         return worker.start_full_pipeline()
 
+    def run_invite_only(self) -> dict:
+        """Run ONLY the invite stage for today's already-accepted projects
+        (resume point when the pipeline was interrupted after process)."""
+        return worker.start_invite_only()
+
     def confirm_login(self) -> dict:
         return worker.confirm_login()
 
@@ -100,3 +105,76 @@ class Api:
 
     def is_running(self) -> bool:
         return worker.is_running()
+
+    # ----- filesystem helpers ---------------------------------------------
+
+    def open_path(self, path: str) -> dict:
+        """Open a folder in Explorer (or select a file in its folder).
+        Used by every clickable local path in the UI."""
+        import os
+        import subprocess
+        from pathlib import Path as _P
+
+        from tiktok_auto import paths as auto_paths
+
+        p = _P(path)
+        if not p.is_absolute():
+            p = auto_paths.resolve_from_root(str(path))
+        if not p.exists():
+            return {"ok": False, "error": f"路径不存在: {p}"}
+        try:
+            if sys.platform == "win32":
+                if p.is_file():
+                    # open Explorer with the file pre-selected
+                    subprocess.Popen(["explorer", "/select,", str(p)])
+                else:
+                    os.startfile(str(p))  # noqa: S606
+            else:
+                subprocess.Popen(["xdg-open", str(p if p.is_dir() else p.parent)])
+            return {"ok": True, "path": str(p)}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def pack_logs(self) -> dict:
+        """Zip recent logs + snapshots + runtime.yaml into a diagnostics
+        bundle the user can send for debugging. Returns the zip path."""
+        import zipfile
+        from datetime import datetime as _dt
+
+        from tiktok_auto import paths as auto_paths
+
+        try:
+            data_dir = auto_paths.resolve_from_root("data")
+            out_dir = data_dir / "diagnostics"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
+            zip_path = out_dir / f"diagnostics-{stamp}.zip"
+
+            collected = 0
+            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                # most recent 5 run logs
+                logs_dir = data_dir / "logs"
+                if logs_dir.is_dir():
+                    logs = sorted(logs_dir.glob("*.log"),
+                                  key=lambda f: f.stat().st_mtime, reverse=True)
+                    for f in logs[:5]:
+                        zf.write(f, f"logs/{f.name}")
+                        collected += 1
+                # most recent 5 devtools snapshots
+                snap_dir = data_dir / ".devtools-snapshots"
+                if snap_dir.is_dir():
+                    snaps = sorted(snap_dir.glob("*"),
+                                   key=lambda f: f.stat().st_mtime, reverse=True)
+                    for f in snaps[:5]:
+                        if f.is_file():
+                            zf.write(f, f"snapshots/{f.name}")
+                            collected += 1
+                # runtime config (no secrets — secrets.yaml deliberately excluded)
+                cfg = auto_paths.resolve_from_root("config/runtime.yaml")
+                if cfg.exists():
+                    zf.write(cfg, "config/runtime.yaml")
+                    collected += 1
+
+            return {"ok": True, "path": str(zip_path), "files": collected}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
