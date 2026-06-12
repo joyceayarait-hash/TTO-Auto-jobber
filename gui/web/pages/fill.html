@@ -65,7 +65,7 @@
 
 <!-- step 3: confirm -->
 <div class="section home-cta">
-  <button class="btn btn-primary btn-lg" id="trk-confirm" disabled>
+  <button class="btn-cta" id="trk-confirm" disabled>
     <i class="ph ph-check-circle"></i>
     <span>③ 确认并写入跟踪表</span>
   </button>
@@ -197,6 +197,8 @@
         btn.disabled = false;
       }
     });
+
+    window.attachTilt?.($("trk-confirm"));
 
     // ---- mount: restore path, then auto dry-run if pipeline just finished ----
     (async () => {

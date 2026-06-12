@@ -254,50 +254,12 @@
       <h1 class="t-h1" style="margin-bottom: var(--s-4);">数据</h1>
 
       <section class="settings-section">
-        <div class="settings-section-title">目录</div>
-        <div class="settings-field">
-          <div class="settings-field-label">数据目录</div>
-          <div class="settings-field-control">
-            <input class="input" value="data" readonly />
-            <button class="btn btn-sm" data-open-path="data">
-              <i class="ph ph-folder-open"></i> 打开
-            </button>
-          </div>
+        <div class="settings-section-title">输入 / 输出路径(改完下次运行生效)</div>
+        <div class="t-caption" style="margin-bottom: var(--s-3);">
+          默认全部在程序目录的 data\ 下;每一项都可以指到任意位置(网络盘也行)。
+          根目录:<span class="t-mono" id="dp-root"></span>
         </div>
-        <div class="settings-field">
-          <div class="settings-field-label">备份目录</div>
-          <div class="settings-field-control">
-            <input class="input" value="data\tracking-backups" readonly />
-            <button class="btn btn-sm" data-open-path="data/tracking-backups">
-              <i class="ph ph-folder-open"></i> 打开
-            </button>
-          </div>
-        </div>
-        <div class="settings-field">
-          <div class="settings-field-label">日志目录</div>
-          <div class="settings-field-control">
-            <input class="input" value="data\logs" readonly />
-            <button class="btn btn-sm" data-open-path="data/logs">
-              <i class="ph ph-folder-open"></i> 打开
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <div class="settings-section-title">保留策略</div>
-        <div class="settings-field">
-          <div class="settings-field-label">日志保留 (天)</div>
-          <div class="settings-field-control">
-            <input class="input" type="number" value="30" style="max-width:120px;" />
-          </div>
-        </div>
-        <div class="settings-field">
-          <div class="settings-field-label">诊断快照保留 (天)</div>
-          <div class="settings-field-control">
-            <input class="input" type="number" value="14" style="max-width:120px;" />
-          </div>
-        </div>
+        <div id="dp-list"><div class="t-caption">读取中...</div></div>
       </section>
 
       <section class="settings-section">
@@ -369,6 +331,53 @@
 
     const api = () => window.pywebview && window.pywebview.api;
     /* [data-open-path] clicks are handled globally in index.html */
+
+    /* ---- configurable input/output paths ---- */
+    async function loadPathsConfig() {
+      const list = document.getElementById("dp-list");
+      if (!api()) { list.innerHTML = '<div class="t-caption">未连接 Python 后端</div>'; return; }
+      const r = await api().get_paths_config();
+      if (!r.ok) { list.innerHTML = `<div class="t-caption">读取失败: ${r.error}</div>`; return; }
+      document.getElementById("dp-root").textContent = r.root;
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({
+        "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+      list.innerHTML = r.items.map((it) => `
+        <div class="settings-field" data-pk="${esc(it.key)}" data-kind="${esc(it.kind)}">
+          <div>
+            <div class="settings-field-label">${esc(it.label)}</div>
+            <div class="settings-field-help ${it.exists ? "" : "t-warn"}">
+              ${it.exists ? "" : "⚠ 当前路径不存在 · "}${esc(it.value)}
+            </div>
+          </div>
+          <div class="settings-field-control">
+            <input class="input" value="${esc(it.resolved)}" readonly
+                   style="font-family: var(--font-mono); font-size: 11px;" />
+            <button class="btn btn-sm dp-browse"><i class="ph ph-folder-open"></i> 更改</button>
+            <button class="btn-icon" data-open-path="${esc(it.resolved)}" data-tooltip="打开位置">
+              <i class="ph ph-arrow-square-out"></i>
+            </button>
+          </div>
+        </div>
+      `).join("");
+
+      list.querySelectorAll(".dp-browse").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const row = btn.closest("[data-pk]");
+          const picked = await api().pick_path(row.dataset.kind);
+          if (!picked.ok) {
+            if (!picked.cancelled) window.showSimpleAlert?.("选择失败", picked.error || "?");
+            return;
+          }
+          const saved = await api().set_path_config(row.dataset.pk, picked.path);
+          if (!saved.ok) {
+            window.showSimpleAlert?.("保存失败", saved.error || "?");
+            return;
+          }
+          loadPathsConfig();   // re-render with fresh values
+        });
+      });
+    }
+    loadPathsConfig();
 
     /* pack diagnostics zip: feedback inline + auto-open the folder */
     const packBtn = document.getElementById("pack-logs-btn");

@@ -54,22 +54,22 @@
 
 :root {
   /* ---- ink ramp — cool violet undertone ----------------------- */
-  --ink-0: #0A0A0F;
-  --ink-1: #0F0F15;
-  --ink-2: #14141C;
-  --ink-3: #1A1A23;
-  --ink-4: #21212C;
-  --ink-5: #2A2A37;
+  --ink-0: #0A0A0B;
+  --ink-1: #0F0F10;
+  --ink-2: #151516;
+  --ink-3: #1B1B1C;
+  --ink-4: #222224;
+  --ink-5: #2B2B2D;
 
-  --gray-1: #343442;
-  --gray-2: #484858;
-  --gray-3: #6E6E80;
-  --gray-4: #9494A4;
+  --gray-1: #353537;
+  --gray-2: #49494C;
+  --gray-3: #6F6F73;
+  --gray-4: #959599;
 
   /* paper — top tier carries a whisper of warmth */
-  --paper-1: #E4E4EA;
-  --paper-2: #F2F1F6;
-  --paper-3: #FFFDFC;
+  --paper-1: #E5E5E7;
+  --paper-2: #F3F3F5;
+  --paper-3: #FFFFFF;
 
   /* accent: warm red — CTA, ring, running, destructive ONLY */
   --accent: #DB3540;
@@ -92,7 +92,7 @@
   --glow-speed:  8s;
 
   /* ---- background ramp ----------------------------------------- */
-  --bg-app: linear-gradient(165deg, var(--ink-0) 0%, var(--ink-1) 55%, #111018 100%);
+  --bg-app: linear-gradient(165deg, var(--ink-0) 0%, var(--ink-1) 55%, #121213 100%);
 
   --bg-surface:        rgba(255, 255, 255, 0.025);
   --bg-surface-stripe: rgba(255, 255, 255, 0.012);
@@ -228,7 +228,7 @@ body::before {
   width: 640px;
   height: 640px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(219, 53, 64, 0.05) 0%, transparent 62%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.035) 0%, transparent 62%);
   filter: blur(60px);
   pointer-events: none;
   z-index: 0;
@@ -241,7 +241,7 @@ body::after {
   width: 720px;
   height: 720px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(98, 84, 168, 0.06) 0%, transparent 60%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.028) 0%, transparent 60%);
   filter: blur(70px);
   pointer-events: none;
   z-index: 0;

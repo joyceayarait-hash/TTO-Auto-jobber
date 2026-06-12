@@ -43,8 +43,8 @@ class Api:
         }
 
     def app_version(self) -> str:
-        # TODO: read from pyproject.toml at build time
-        return "0.6.0"
+        from .version import VERSION
+        return VERSION
 
     # ----- frameless window controls (replacing native title bar) --------
 
@@ -105,6 +105,132 @@ class Api:
 
     def is_running(self) -> bool:
         return worker.is_running()
+
+    # ----- configurable input/output paths (Settings → 数据) ---------------
+
+    # Whitelisted keys users may repoint. kind drives the picker dialog.
+    _PATH_KEYS = {
+        "creators_db":        {"kind": "file", "label": "达人池表格 (creators.xlsx)"},
+        "brand_grades":       {"kind": "file", "label": "品牌评级表格 (brand-grades.xlsx)"},
+        "orders_dir":         {"kind": "dir",  "label": "抓取结果目录 (orders)"},
+        "reviews_dir":        {"kind": "dir",  "label": "审核表导出目录 (reviews)"},
+        "accepted_dir":       {"kind": "dir",  "label": "收集表输出目录 (accepted)"},
+        "invite_reports_dir": {"kind": "dir",  "label": "邀请报告输出目录"},
+    }
+
+    def get_paths_config(self) -> dict:
+        """Current paths config for the Settings 数据 tab."""
+        from pathlib import Path as _P
+
+        from tiktok_auto import config
+        from tiktok_auto import paths as auto_paths
+
+        try:
+            cfg = config.load_runtime_config()
+            paths_cfg = cfg.get("paths") or {}
+            items = []
+            for key, meta in self._PATH_KEYS.items():
+                raw = str(paths_cfg.get(key) or "")
+                resolved = str(auto_paths.resolve_from_root(raw)) if raw else ""
+                items.append({
+                    "key": key,
+                    "label": meta["label"],
+                    "kind": meta["kind"],
+                    "value": raw,
+                    "resolved": resolved,
+                    "exists": bool(resolved) and _P(resolved).exists(),
+                })
+            return {"ok": True, "items": items,
+                    "root": str(auto_paths.project_root())}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def pick_path(self, kind: str) -> dict:
+        """Native picker: kind='file' → xlsx file, kind='dir' → folder."""
+        import webview as _webview
+
+        if self._window is None:
+            return {"ok": False, "error": "window not ready"}
+        try:
+            if kind == "dir":
+                result = self._window.create_file_dialog(_webview.FOLDER_DIALOG)
+            else:
+                result = self._window.create_file_dialog(
+                    _webview.OPEN_DIALOG,
+                    allow_multiple=False,
+                    file_types=("Excel 工作簿 (*.xlsx)", "所有文件 (*.*)"),
+                )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        if not result:
+            return {"ok": False, "cancelled": True}
+        return {"ok": True, "path": str(result[0])}
+
+    def set_path_config(self, key: str, value: str) -> dict:
+        """Repoint one whitelisted path in config/runtime.yaml.
+
+        Text-level line edit inside the `paths:` block — a full-file YAML
+        rewrite would destroy all comments, which double as user docs.
+        Takes effect on the next run (business code reloads cfg per run)."""
+        import re
+
+        from tiktok_auto import paths as auto_paths
+
+        if key not in self._PATH_KEYS:
+            return {"ok": False, "error": f"不允许修改的配置项: {key}"}
+        value = str(value).strip()
+        if not value:
+            return {"ok": False, "error": "路径为空"}
+
+        yaml_path = auto_paths.resolve_from_root("config/runtime.yaml")
+        try:
+            text = yaml_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            return {"ok": False, "error": f"读取 runtime.yaml 失败: {exc}"}
+
+        # Windows paths need quoting; use SINGLE quotes — in YAML they
+        # treat backslashes literally (double quotes would interpret \T
+        # etc. as escape sequences and break parsing).
+        needs_quote = any(ch in value for ch in (" ", "\\", "#", ":"))
+        escaped = value.replace("'", "''")
+        rendered = f"'{escaped}'" if needs_quote else value
+
+        lines = text.splitlines(keepends=True)
+        in_paths = False
+        hit = False
+        pattern = re.compile(
+            rf"^(\s+{re.escape(key)}:\s*)([^#\n]*?)(\s*#.*)?(\r?\n)$"
+        )
+        for i, line in enumerate(lines):
+            if re.match(r"^paths:\s*(#.*)?$", line):
+                in_paths = True
+                continue
+            if in_paths and re.match(r"^\S", line):   # left the paths block
+                break
+            if in_paths:
+                m = pattern.match(line)
+                if m:
+                    comment = m.group(3) or ""
+                    lines[i] = f"{m.group(1)}{rendered}{comment}{m.group(4)}"
+                    hit = True
+                    break
+        if not hit:
+            return {"ok": False,
+                    "error": f"runtime.yaml 的 paths 节里找不到 {key}"}
+
+        try:
+            yaml_path.write_text("".join(lines), encoding="utf-8")
+        except OSError as exc:
+            return {"ok": False, "error": f"写入 runtime.yaml 失败: {exc}"}
+
+        # sanity: reload to confirm the file still parses
+        try:
+            from tiktok_auto import config
+            config.load_runtime_config()
+        except Exception as exc:
+            return {"ok": False,
+                    "error": f"写入后配置解析失败(已写入,请检查): {exc}"}
+        return {"ok": True, "key": key, "value": value}
 
     # ----- data readers (History / Pool takeovers) -------------------------
 

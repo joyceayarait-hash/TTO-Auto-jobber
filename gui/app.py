@@ -31,6 +31,12 @@ def _on_window_loaded(window) -> None:
 
 
 def main() -> int:
+    # First-run: make sure Playwright Chromium exists (packaged machines
+    # have never run `playwright install`). Aborts cleanly if user cancels.
+    from .bootstrap import ensure_chromium
+    if not ensure_chromium():
+        return 1
+
     api = Api()
 
     window = webview.create_window(

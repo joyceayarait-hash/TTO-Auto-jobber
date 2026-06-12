@@ -6,13 +6,13 @@
   <span class="panel-meta" id="review-meta">准备中...</span>
   <div class="panel-toolbar-spacer"></div>
   <div class="row gap-2">
-    <button class="btn btn-sm" id="review-all-y">
+    <button class="btn-cta cta-green cta-quiet cta-sm" id="review-all-y">
       <i class="ph ph-check-circle"></i> 全选 Y
     </button>
-    <button class="btn btn-sm" id="review-all-n">
+    <button class="btn-cta cta-quiet cta-sm" id="review-all-n">
       <i class="ph ph-x-circle"></i> 全选 N
     </button>
-    <button class="btn btn-primary btn-sm" id="review-submit">
+    <button class="btn-cta cta-sm" id="review-submit">
       <i class="ph ph-arrow-right"></i> 确认并提交
     </button>
   </div>
@@ -177,6 +177,18 @@
       const acc = picks.filter((p) => p === "accept").length;
       window.setStepSub?.("review", `✓ ${acc} 接`);
       window.setStepStatus?.("review", "done");
+    });
+
+    ["review-all-y", "review-all-n", "review-submit"].forEach((id) =>
+      window.attachTilt?.(document.getElementById(id), 4));
+
+    /* quiet buttons flash their semantic color on click */
+    ["review-all-y", "review-all-n"].forEach((id) => {
+      const b = document.getElementById(id);
+      b.addEventListener("click", () => {
+        b.classList.add("flash");
+        setTimeout(() => b.classList.remove("flash"), 500);
+      });
     });
 
     render();

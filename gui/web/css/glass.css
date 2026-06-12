@@ -15,14 +15,14 @@
  * ============================================================ */
 .glass-chrome {
   background: rgba(255, 255, 255, 0.025);
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
 .glass-surface {
   background: var(--bg-surface);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: var(--border-card);
   border-radius: var(--r-surface);
   box-shadow: var(--shadow-sm), var(--highlight-top);
@@ -30,8 +30,8 @@
 
 .glass-modal {
   background: rgba(21, 21, 28, 0.92);
-  backdrop-filter: blur(32px) saturate(160%);
-  -webkit-backdrop-filter: blur(32px) saturate(160%);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border: var(--border-card);
   box-shadow: var(--shadow-xl), var(--highlight-top);
 }
@@ -171,20 +171,7 @@
   color: var(--paper-1);
 }
 .yn-btn:active { transform: scale(0.94); }
-.yn-y.is-active {
-  background: var(--ok);
-  color: var(--paper-3);
-  box-shadow: 0 0 10px rgba(94, 166, 114, 0.35),
-              inset 0 1px 0 rgba(255, 255, 255, 0.18);
-}
-.yn-y.is-active:hover { background: #6CB57E; }
-.yn-n.is-active {
-  background: var(--fail);
-  color: var(--paper-3);
-  box-shadow: 0 0 10px rgba(194, 72, 72, 0.35),
-              inset 0 1px 0 rgba(255, 255, 255, 0.18);
-}
-.yn-n.is-active:hover { background: #D05656; }
+/* (early solid yn-btn styles removed — luminous glass versions below win) */
 
 /* ============================================================
  *  chips — SOFT style: tinted fill, no border (Linear-esque)
@@ -438,4 +425,196 @@
 [data-tooltip]:hover::after {
   opacity: 1;
   transition-delay: 350ms;
+}
+
+/* ============================================================
+ *  .btn-cta — the ONE hero button (开始今日工作流)
+ *  Self-luminous frosted-glass card: flat, vivid, glowing from
+ *  within. Gravity-tilt on hover (JS drives --tilt-x / --tilt-y).
+ * ============================================================ */
+.btn-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 11px var(--s-7);
+  font-size: 14px;
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.01em;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  /* frosted red glass */
+  color: #FFD9DC;
+  background: rgba(255, 62, 76, 0.16);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 92, 104, 0.45);
+
+  /* self-luminous: inner top light + outer glow */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 22px rgba(255, 62, 76, 0.18),
+    0 0 18px rgba(255, 55, 70, 0.30),
+    0 4px 26px rgba(255, 55, 70, 0.20);
+  text-shadow: 0 0 12px rgba(255, 90, 102, 0.65);
+
+  /* gravity tilt (JS sets the vars on mousemove) */
+  transform: perspective(640px)
+             rotateX(var(--tilt-x, 0deg))
+             rotateY(var(--tilt-y, 0deg))
+             translateZ(0);
+  transform-style: preserve-3d;
+  transition: transform 160ms var(--ease-out),
+              box-shadow var(--tx-base),
+              background var(--tx-base),
+              border-color var(--tx-base);
+  will-change: transform;
+}
+/* content rides its OWN motion layer: floats above the glass (translateZ)
+ * and drifts toward the cursor on a slower clock than the card itself —
+ * separate systems, same easing family = decoupled but harmonious */
+.btn-cta > i,
+.btn-cta > span,
+.btn-cta > div {
+  transform: translate3d(var(--par-x, 0px), var(--par-y, 0px), 22px);
+  transition: transform 300ms var(--ease-out);
+  will-change: transform;
+}
+.btn-cta i { font-size: 15px; color: #FF7B85; filter: drop-shadow(0 0 6px rgba(255, 80, 95, 0.8)); }
+.btn-cta:hover {
+  background: rgba(255, 62, 76, 0.24);
+  border-color: rgba(255, 110, 120, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 0 28px rgba(255, 62, 76, 0.26),
+    0 0 26px rgba(255, 55, 70, 0.45),
+    0 6px 34px rgba(255, 55, 70, 0.30);
+}
+.btn-cta:active {
+  transform: perspective(640px)
+             rotateX(var(--tilt-x, 0deg))
+             rotateY(var(--tilt-y, 0deg))
+             scale(0.97);
+}
+.btn-cta:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+  text-shadow: none;
+}
+
+/* ---- btn-cta color variants + small size ----------------------- */
+/* green (accept-flavored actions) */
+.btn-cta.cta-green {
+  color: #D8F2DF;
+  background: rgba(74, 180, 105, 0.14);
+  border-color: rgba(105, 205, 135, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 0 22px rgba(74, 180, 105, 0.16),
+    0 0 16px rgba(74, 180, 105, 0.26),
+    0 4px 22px rgba(74, 180, 105, 0.16);
+  text-shadow: 0 0 12px rgba(110, 210, 140, 0.55);
+}
+.btn-cta.cta-green i { color: #7EDD9A; filter: drop-shadow(0 0 6px rgba(100, 205, 130, 0.8)); }
+.btn-cta.cta-green:hover {
+  background: rgba(74, 180, 105, 0.22);
+  border-color: rgba(125, 220, 150, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 28px rgba(74, 180, 105, 0.24),
+    0 0 24px rgba(74, 180, 105, 0.40),
+    0 6px 30px rgba(74, 180, 105, 0.24);
+}
+
+/* neutral (no semantic color → no color, just luminous glass) */
+.btn-cta.cta-neutral {
+  color: var(--paper-2);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 0 18px rgba(255, 255, 255, 0.05),
+    0 0 14px rgba(255, 255, 255, 0.10);
+  text-shadow: 0 0 10px rgba(255, 255, 255, 0.30);
+}
+.btn-cta.cta-neutral i { color: var(--paper-2); filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.5)); }
+.btn-cta.cta-neutral:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+/* compact size for toolbars */
+.btn-cta.cta-sm {
+  padding: 3px var(--s-3);
+  font-size: var(--fs-caption);
+  border-radius: 8px;
+  gap: var(--s-1);
+}
+.btn-cta.cta-sm i { font-size: 12px; }
+
+/* ---- yn-btn → mini luminous glass (matches the CTA language) --- */
+.yn-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--gray-3);
+}
+.yn-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: var(--paper-1);
+}
+.yn-y.is-active {
+  background: rgba(74, 180, 105, 0.18);
+  border-color: rgba(110, 210, 140, 0.60);
+  color: #8BE3A6;
+  box-shadow:
+    inset 0 0 10px rgba(74, 180, 105, 0.18),
+    0 0 12px rgba(74, 180, 105, 0.38);
+  text-shadow: 0 0 8px rgba(110, 210, 140, 0.6);
+}
+.yn-y.is-active:hover { background: rgba(74, 180, 105, 0.26); }
+.yn-n.is-active {
+  background: rgba(255, 62, 76, 0.16);
+  border-color: rgba(255, 100, 112, 0.60);
+  color: #FF9AA2;
+  box-shadow:
+    inset 0 0 10px rgba(255, 62, 76, 0.16),
+    0 0 12px rgba(255, 62, 76, 0.36);
+  text-shadow: 0 0 8px rgba(255, 100, 112, 0.6);
+}
+.yn-n.is-active:hover { background: rgba(255, 62, 76, 0.24); }
+
+/* ---- cta-quiet: no glow at rest; flashes its semantic color on use ---- */
+.btn-cta.cta-quiet {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--paper-1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: none;
+}
+.btn-cta.cta-quiet i { color: inherit; filter: none; }
+.btn-cta.cta-quiet:hover {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+/* click-flash: JS adds .flash for ~500ms, transition fades it back out */
+.btn-cta.cta-quiet.flash {
+  background: rgba(255, 62, 76, 0.20);
+  border-color: rgba(255, 100, 112, 0.65);
+  color: #FFD9DC;
+  box-shadow:
+    inset 0 0 18px rgba(255, 62, 76, 0.22),
+    0 0 20px rgba(255, 55, 70, 0.40);
+  text-shadow: 0 0 10px rgba(255, 90, 102, 0.6);
+}
+.btn-cta.cta-quiet.cta-green.flash {
+  background: rgba(74, 180, 105, 0.20);
+  border-color: rgba(110, 210, 140, 0.65);
+  color: #D8F2DF;
+  box-shadow:
+    inset 0 0 18px rgba(74, 180, 105, 0.22),
+    0 0 20px rgba(74, 180, 105, 0.40);
+  text-shadow: 0 0 10px rgba(110, 210, 140, 0.6);
 }
