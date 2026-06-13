@@ -31,9 +31,11 @@ def _on_window_loaded(window) -> None:
 
 
 def main() -> int:
-    # First-run: make sure Playwright Chromium exists (packaged machines
-    # have never run `playwright install`). Aborts cleanly if user cancels.
-    from .bootstrap import ensure_chromium
+    # Pin the browser cache location BEFORE anything touches playwright —
+    # frozen builds otherwise default to a bundled .local-browsers dir that
+    # doesn't exist. Then first-run: install Chromium if missing.
+    from .bootstrap import ensure_browsers_path_env, ensure_chromium
+    ensure_browsers_path_env()
     if not ensure_chromium():
         return 1
 

@@ -23,7 +23,7 @@ from .. import history, paths
 from ..config import require_str as _require_str
 from ..match import InvitePlan
 from ..models import Assignment
-from .browser import headed_chromium
+from .browser import browser_or_reuse
 
 ProgressCb = Callable[[str], None]
 LoginWaitCb = Callable[[], None]
@@ -49,6 +49,7 @@ def process_invites(
     on_progress: ProgressCb = _noop,
     on_login_ready: LoginWaitCb = _noop,
     on_manual_step: ManualStepCb = _noop,
+    external_page=None,
 ) -> list[InvitePlan]:
     """
     For each plan: open the project detail page via plan.project_url, click
@@ -77,8 +78,9 @@ def process_invites(
         f"(+ random fallback if quota not filled)."
     )
 
-    with headed_chromium(user_data_dir, start_url, timeout_ms) as (_ctx, page):
-        on_login_ready()
+    with browser_or_reuse(
+        external_page, user_data_dir, start_url, timeout_ms, on_login_ready
+    ) as page:
 
         for pi, plan in enumerate(actionable, start=1):
             on_progress(

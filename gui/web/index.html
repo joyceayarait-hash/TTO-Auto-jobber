@@ -6,12 +6,12 @@
   <title>TikTok One Auto</title>
 
   <!-- LOCAL fonts + icons (no CDN — works offline) -->
-  <link rel="stylesheet" href="icons/phosphor/style.css?v=31" />
+  <link rel="stylesheet" href="icons/phosphor/style.css?v=32" />
 
   <!-- App stylesheets (?v= cache-buster) -->
-  <link rel="stylesheet" href="css/tokens.css?v=31" />
-  <link rel="stylesheet" href="css/glass.css?v=31" />
-  <link rel="stylesheet" href="css/pages.css?v=31" />
+  <link rel="stylesheet" href="css/tokens.css?v=32" />
+  <link rel="stylesheet" href="css/glass.css?v=32" />
+  <link rel="stylesheet" href="css/pages.css?v=32" />
 </head>
 <body>
   <div class="app">
@@ -153,7 +153,7 @@
       <div class="statusbar-spacer"></div>
       <span class="statusbar-item" id="sb-date"></span>
       <span class="sep"></span>
-      <span class="statusbar-item">v0.13.1</span>
+      <span class="statusbar-item" id="sb-version">v…</span>
     </footer>
   </div>
 
@@ -161,9 +161,9 @@
   <div id="modal-host"></div>
 
   <!-- ===================== SCRIPTS ===================== -->
-  <script src="js/bus.js?v=31"></script>
-  <script src="js/api.js?v=31"></script>
-  <script src="js/router.js?v=31"></script>
+  <script src="js/bus.js?v=32"></script>
+  <script src="js/api.js?v=32"></script>
+  <script src="js/router.js?v=32"></script>
 
   <script>
     /* ============ modal host ============ */
@@ -285,7 +285,7 @@
         () => window.router.openTakeover("pool"));
       document.getElementById("open-help").addEventListener("click", () => {
         showSimpleAlert("帮助",
-          "文档:internal-wiki/tiktok-one-auto\n反馈:邮件 ops@example.com\n版本:v0.13.1");
+          "文档:internal-wiki/tiktok-one-auto\n反馈:邮件 ops@example.com\n版本见状态栏右下角");
       });
 
       function bridge() { return window.pywebview && window.pywebview.api; }
@@ -535,6 +535,18 @@
 
     /* ============ boot ============ */
     window.router.loadStage("scrape");
+
+    /* fill version from the single Python source (gui/version.py) */
+    (async () => {
+      const api = window.pywebview && window.pywebview.api;
+      const el = document.getElementById("sb-version");
+      if (api && api.app_version && el) {
+        try { el.textContent = "v" + (await api.app_version()); }
+        catch (_e) { el.textContent = ""; }
+      } else if (el) {
+        el.textContent = "";   // browser preview
+      }
+    })();
   </script>
 </body>
 </html>

@@ -120,6 +120,11 @@ def _progress_factory(default_tag: str):
     return cb
 
 
+def _noop(*_a, **_k) -> None:
+    """No-op callback — used when the worker owns login/browser itself
+    and the per-stage on_login_ready should do nothing."""
+
+
 def _on_login_ready() -> None:
     global _login_event
     _login_event = threading.Event()
@@ -175,19 +180,37 @@ def _run_full_pipeline() -> None:
     from tiktok_auto import paths as auto_paths
     from tiktok_auto.models import Assignment, ReviewedOrder
     from tiktok_auto.scrape import process_decisions, scrape_pending
+    from tiktok_auto.scrape.browser import headed_chromium
 
     started_at = datetime.now()
+    browser = None
     try:
         emit("workflow:started", {"ts": started_at.isoformat(timespec="seconds")})
         cfg = config.load_runtime_config()
         progress = _progress_factory
+
+        # ----- ONE browser for the WHOLE pipeline -------------------------
+        # Open it once, log in once; every stage (scrape/process/invite)
+        # reuses this same page via external_page=. Avoids the browser
+        # opening/closing 3 times and re-prompting login each stage.
+        scrape_cfg = cfg.get("scrape") or {}
+        user_data_dir = auto_paths.resolve_from_root(scrape_cfg["user_data_dir"])
+        timeout_ms = int(scrape_cfg.get("page_timeout_sec", 30)) * 1000
+        start_url = (
+            scrape_cfg.get("start_url")
+            or next(iter((scrape_cfg.get("regions") or {}).values()), "about:blank")
+        )
+        browser = headed_chromium(user_data_dir, start_url, timeout_ms)
+        _ctx, page = browser.__enter__()
+        _on_login_ready()   # single login confirmation for the entire run
 
         # ----- STAGE 1: SCRAPE ----------------------------------------------
         emit("workflow:stage", {"stage": "scrape", "status": "running"})
         orders_path = scrape_pending(
             cfg,
             on_progress=progress("scrape"),
-            on_login_ready=_on_login_ready,
+            on_login_ready=_noop,
+            external_page=page,
         )
         with open(orders_path, encoding="utf-8") as f:
             orders = json.load(f)
@@ -274,9 +297,10 @@ def _run_full_pipeline() -> None:
         results = process_decisions(
             reviewed, cfg,
             on_progress=progress("process"),
-            on_login_ready=_on_login_ready,
+            on_login_ready=_noop,
             on_manual_step=_on_manual_step,
             labels_by_name=labels_by_name,
+            external_page=page,
         )
 
         # write collection xlsx + history
@@ -322,7 +346,7 @@ def _run_full_pipeline() -> None:
             _log("invite", "No accepts today — skipping invite.", "info")
         else:
             try:
-                _invite_stage(cfg, history_db)
+                _invite_stage(cfg, history_db, external_page=page)
             except Exception as inv_exc:
                 emit("workflow:stage", {"stage": "invite", "status": "failed"})
                 _log("invite", f"Invite stage failed: {inv_exc}", "fail")
@@ -337,12 +361,23 @@ def _run_full_pipeline() -> None:
         emit("workflow:failed", {
             "stage": "full", "error": str(exc), "traceback": traceback.format_exc(),
         })
+    finally:
+        # close the single pipeline browser (no-op if it never opened)
+        if browser is not None:
+            try:
+                browser.__exit__(None, None, None)
+            except Exception:
+                pass
 
 
-def _invite_stage(cfg: dict, history_db) -> None:
+def _invite_stage(cfg: dict, history_db, external_page=None) -> None:
     """Shared INVITE stage. Used by the full pipeline AND the invite-only
     entry. Reads today's accepted projects from the month collection xlsx,
-    builds plans against the creator pool, runs Playwright invites."""
+    builds plans against the creator pool, runs Playwright invites.
+
+    external_page: when called from the full pipeline, the already-open
+    pipeline browser is passed in for reuse; when None (invite-only entry),
+    process_invites opens its own browser."""
     from tiktok_auto import paths as auto_paths
     from tiktok_auto.match import build_today_plans, load_creator_pool
     from tiktok_auto.scrape import process_invites
@@ -382,8 +417,9 @@ def _invite_stage(cfg: dict, history_db) -> None:
         process_invites(
             plans, cfg, history_db,
             on_progress=progress("invite"),
-            on_login_ready=_on_login_ready,
+            on_login_ready=_noop if external_page is not None else _on_login_ready,
             on_manual_step=_on_manual_step,
+            external_page=external_page,
         )
         counts: dict[str, int] = {}
         for p in plans:

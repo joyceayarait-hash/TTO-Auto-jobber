@@ -20,6 +20,26 @@ from typing import Any
 from . import worker
 
 
+def _version_gt(a: str, b: str) -> bool:
+    """True if version string `a` is newer than `b`. Compares numeric
+    X.Y.Z parts; a plain release (1.0.0) beats a pre-release of the same
+    numbers (1.0.0-rc1) because the suffix is ignored in the tuple and
+    ties break toward 'no suffix = newer'."""
+    def parse(v: str):
+        head = v.split("-")[0].split("+")[0]
+        nums = []
+        for part in head.split("."):
+            try:
+                nums.append(int(part))
+            except ValueError:
+                nums.append(0)
+        has_suffix = ("-" in v) or ("+" in v)
+        return tuple(nums), (0 if has_suffix else 1)
+    if not a:
+        return False
+    return parse(a) > parse(b)
+
+
 class Api:
     """Exposed to JavaScript as window.pywebview.api.*"""
 
@@ -45,6 +65,59 @@ class Api:
     def app_version(self) -> str:
         from .version import VERSION
         return VERSION
+
+    def open_url(self, url: str) -> dict:
+        """Open a web URL in the user's default browser (About → repo/download)."""
+        import webbrowser
+        if not (str(url).startswith("http://") or str(url).startswith("https://")):
+            return {"ok": False, "error": "invalid url"}
+        try:
+            webbrowser.open(url)
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def check_updates(self) -> dict:
+        """Compare local version with the latest GitHub Release tag.
+        Pure stdlib (urllib) — no extra dependency. Returns enough for the
+        About panel to show 'up to date' / 'new version available + link'."""
+        import json as _json
+        import urllib.request
+
+        from .version import VERSION
+
+        repo = "JoyceAyaRait/TTO-Auto-jobber"
+        api = f"https://api.github.com/repos/{repo}/releases/latest"
+        releases_page = f"https://github.com/{repo}/releases"
+        try:
+            req = urllib.request.Request(
+                api,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "TikTokOneAuto",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310
+                data = _json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return {"ok": True, "current": VERSION, "latest": None,
+                        "update_available": False, "url": releases_page,
+                        "note": "尚无发布版本"}
+            return {"ok": False, "current": VERSION, "error": f"HTTP {exc.code}"}
+        except Exception as exc:
+            return {"ok": False, "current": VERSION, "error": f"网络错误: {exc}"}
+
+        latest = str(data.get("tag_name") or "").lstrip("vV")
+        url = data.get("html_url") or releases_page
+        return {
+            "ok": True,
+            "current": VERSION,
+            "latest": latest or "?",
+            "update_available": _version_gt(latest, VERSION),
+            "url": url,
+            "note": (data.get("body") or "").strip()[:300],
+        }
 
     # ----- frameless window controls (replacing native title bar) --------
 

@@ -1,0 +1,64 @@
+name: Build Windows release
+
+# Trigger: push a version tag like v1.0.0  →  builds the .exe bundle and
+# attaches a zip to a GitHub Release. The in-app "检查更新" (Settings → 关于)
+# compares against that release's tag.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:        # also allow manual runs from the Actions tab
+
+permissions:
+  contents: write           # needed to create/upload the Release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync dependencies
+        run: uv sync
+
+      - name: Build exe (PyInstaller)
+        run: uv run pyinstaller pyinstaller.spec --noconfirm
+
+      - name: Stage editable config + empty data skeleton
+        shell: pwsh
+        run: |
+          $out = "dist/TikTokOneAuto"
+          Copy-Item -Recurse -Force config "$out/config"
+          Remove-Item -Force "$out/config/secrets.yaml" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$out/data/logs" | Out-Null
+          # ship a secrets template so users know what to fill in
+          @"
+          # Fill in your API keys, then rename considerations are not needed —
+          # this file is read as-is. Keep it private.
+          llm:
+            deepseek_api_key: ""
+            anthropic_api_key: ""
+          "@ | Set-Content -Encoding utf8 "$out/config/secrets.example.yaml"
+
+      - name: Zip bundle
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          Compress-Archive -Path dist/TikTokOneAuto/* -DestinationPath "TikTokOneAuto-$tag.zip"
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: TikTokOneAuto-*.zip
+          generate_release_notes: true
+          body: |
+            ## TikTok One Auto ${{ github.ref_name }}
+
+            下载 `TikTokOneAuto-${{ github.ref_name }}.zip`,解压后:
+            1. 编辑 `config\secrets.yaml`(参考 `secrets.example.yaml`)填 API key
+            2. 把 `creators.xlsx` / `brand-grades.xlsx` 放进 `data\`
+            3. 双击 `TikTokOneAuto.exe`(首次运行会下载浏览器组件,约 150MB)

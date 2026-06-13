@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import paths
 from ..config import require_str as _require_str
-from .browser import headed_chromium
+from .browser import browser_or_reuse
 from .enrich import enrich_orders
 from .extract import extract_from_html
 from .regions import parse_region_slug as _parse_region_slug
@@ -238,6 +238,7 @@ def scrape_pending(
     on_progress: ProgressCb = _noop,
     on_login_ready: LoginWaitCb = _noop,
     skip_enrich: bool = False,
+    external_page=None,
 ) -> Path:
     """
     Open headed Chromium, wait for user-confirmed login, then iterate rows on
@@ -259,9 +260,10 @@ def scrape_pending(
     orders: list[dict] = []
     first_url = next(iter(region_urls.values()))
 
-    with headed_chromium(user_data_dir, first_url, timeout_ms) as (_ctx, page):
-        on_progress(f"Browser opened at {first_url}.")
-        on_login_ready()
+    with browser_or_reuse(
+        external_page, user_data_dir, first_url, timeout_ms, on_login_ready
+    ) as page:
+        on_progress(f"Browser ready at {first_url}.")
 
         for region_idx, (region_display, region_url) in enumerate(region_urls.items(), 1):
             region_slug = _parse_region_slug(region_url) or region_display

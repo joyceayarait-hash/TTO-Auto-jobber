@@ -285,29 +285,26 @@
 
       <section class="settings-section">
         <div class="settings-field">
-          <div class="settings-field-label">版本</div>
+          <div class="settings-field-label">当前版本</div>
           <div class="settings-field-control">
-            <span>v0.5.0</span>
-            <span class="chip chip-muted">mockup</span>
+            <span id="about-version">…</span>
           </div>
         </div>
         <div class="settings-field">
-          <div class="settings-field-label">最近检查更新</div>
+          <div>
+            <div class="settings-field-label">检查更新</div>
+            <div class="settings-field-help" id="about-update-status">点「检查」对比 GitHub 最新发布</div>
+          </div>
           <div class="settings-field-control">
-            <span>2026-06-07 14:21</span>
-            <button class="btn btn-sm"><i class="ph ph-arrow-clockwise"></i> 检查</button>
+            <button class="btn btn-sm" id="about-check-btn">
+              <i class="ph ph-arrow-clockwise"></i> 检查
+            </button>
           </div>
         </div>
         <div class="settings-field">
           <div class="settings-field-label">仓库</div>
           <div class="settings-field-control">
-            <a href="#">github.com/private/tiktok-one-auto</a>
-          </div>
-        </div>
-        <div class="settings-field">
-          <div class="settings-field-label">反馈</div>
-          <div class="settings-field-control">
-            <a href="mailto:ops@example.com">ops@example.com</a>
+            <span class="path-link" id="about-repo-link">github.com/JoyceAyaRait/TTO-Auto-jobber</span>
           </div>
         </div>
       </section>
@@ -397,6 +394,42 @@
         }
       } finally {
         packBtn.disabled = false;
+      }
+    });
+
+    /* ---- about: version + check updates ---- */
+    (async () => {
+      const verEl = document.getElementById("about-version");
+      if (verEl && api()) {
+        try { verEl.textContent = "v" + (await api().app_version()); }
+        catch (_e) { verEl.textContent = "—"; }
+      }
+    })();
+    document.getElementById("about-repo-link")?.addEventListener("click", () => {
+      api()?.open_url?.("https://github.com/JoyceAyaRait/TTO-Auto-jobber");
+    });
+    document.getElementById("about-check-btn")?.addEventListener("click", async () => {
+      const status = document.getElementById("about-update-status");
+      const btn = document.getElementById("about-check-btn");
+      if (!api()) { status.textContent = "未连接后端"; return; }
+      btn.disabled = true;
+      status.textContent = "检查中…";
+      try {
+        const r = await api().check_updates();
+        if (!r.ok) { status.textContent = r.error || "检查失败"; return; }
+        if (r.update_available) {
+          status.innerHTML =
+            `发现新版本 v${r.latest}(当前 v${r.current}) · ` +
+            `<span class="path-link" id="about-dl">前往下载</span>`;
+          document.getElementById("about-dl")?.addEventListener("click",
+            () => api().open_url?.(r.url));
+        } else if (r.latest === null) {
+          status.textContent = r.note || "尚无发布版本";
+        } else {
+          status.textContent = `已是最新(v${r.current})`;
+        }
+      } finally {
+        btn.disabled = false;
       }
     });
   })();

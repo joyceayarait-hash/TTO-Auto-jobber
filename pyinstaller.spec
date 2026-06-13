@@ -44,8 +44,10 @@ hiddenimports += [
 ]
 
 a = Analysis(
-    ["gui/app.py"],
-    pathex=["src"],
+    # launcher (NOT gui/app.py directly): gui/* uses relative imports,
+    # which only resolve when gui.app is imported as a package module.
+    ["gui_launcher.py"],
+    pathex=[".", "src"],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

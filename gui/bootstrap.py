@@ -24,6 +24,20 @@ def _browsers_dir() -> Path:
     return Path.home() / ".cache" / "ms-playwright"
 
 
+def ensure_browsers_path_env() -> None:
+    """Pin PLAYWRIGHT_BROWSERS_PATH to the shared cache.
+
+    Playwright's Python driver launcher does this in frozen builds:
+        if sys.frozen and not PLAYWRIGHT_BROWSERS_PATH: use "0" (hermetic)
+    → it then looks for browsers INSIDE _internal/playwright/.local-browsers,
+    which we deliberately don't bundle. Setting the env var explicitly
+    (before any playwright launch) restores the normal shared location
+    (%LOCALAPPDATA%/ms-playwright), which is also where ensure_chromium()
+    checks/installs."""
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_browsers_dir())
+
+
 def chromium_present() -> bool:
     d = _browsers_dir()
     if not d.is_dir():

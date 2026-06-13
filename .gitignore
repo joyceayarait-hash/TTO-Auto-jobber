@@ -35,3 +35,7 @@ logs/
 config/secrets.yaml
 .env
 data/.gui-state.json
+
+# build artifacts
+build/
+dist/

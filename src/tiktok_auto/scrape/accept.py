@@ -11,7 +11,7 @@ from ..config import require_str as _require_str
 from ..llm import make_provider_from_cfg
 from ..models import AcceptResult, ReviewedOrder
 from . import cooperation
-from .browser import headed_chromium
+from .browser import browser_or_reuse
 from .regions import slug_index
 
 ProgressCb = Callable[[str], None]
@@ -102,6 +102,7 @@ def process_decisions(
     on_login_ready: LoginWaitCb = _noop,
     on_manual_step: ManualStepCb = _noop,
     labels_by_name: dict[str, dict] | None = None,
+    external_page=None,
 ) -> list[AcceptResult]:
     """
     Multi-region browser flow:
@@ -133,9 +134,10 @@ def process_decisions(
     first_url = grouped[0][1]
     all_results: list[AcceptResult] = []
 
-    with headed_chromium(user_data_dir, first_url, timeout_ms) as (_ctx, page):
-        on_progress(f"Browser opened at {first_url}.")
-        on_login_ready()
+    with browser_or_reuse(
+        external_page, user_data_dir, first_url, timeout_ms, on_login_ready
+    ) as page:
+        on_progress(f"Browser ready at {first_url}.")
 
         for region_idx, (display, url, slug, region_rows) in enumerate(grouped, 1):
             actionable = [r for r in region_rows if r.decision in ("accept", "reject")]
