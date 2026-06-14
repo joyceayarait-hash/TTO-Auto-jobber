@@ -100,6 +100,13 @@ def is_running() -> bool:
     return _worker_thread is not None and _worker_thread.is_alive()
 
 
+def _cancelled() -> bool:
+    """True if the user requested cancel. Checked at stage boundaries so a
+    cancel during one stage stops the next from starting (mid-stage abort
+    would need cancel plumbed into the Playwright loops — separate feature)."""
+    return _cancel_event is not None and _cancel_event.is_set()
+
+
 def _start_thread(target, name: str) -> dict:
     global _worker_thread, _cancel_event
     if _worker_thread is not None and _worker_thread.is_alive():
@@ -224,6 +231,10 @@ def _run_full_pipeline() -> None:
             by_region[region] = by_region.get(region, 0) + 1
         emit("scrape:summary", {"total": len(orders), "by_region": by_region})
 
+        if _cancelled():
+            _log("run", "Cancelled after scrape.", "warn")
+            return
+
         if not orders:
             _log("run", "No orders today. Pipeline complete.", "info")
             elapsed = round((datetime.now() - started_at).total_seconds(), 1)
@@ -257,7 +268,7 @@ def _run_full_pipeline() -> None:
         _review_event.wait()
         decisions: list[str] = _review_payload.get("decisions") or []
         _review_event = None
-        if _cancel_event is not None and _cancel_event.is_set():
+        if _cancelled():
             _log("run", "Cancelled at review.", "warn")
             return
 
@@ -342,7 +353,9 @@ def _run_full_pipeline() -> None:
         })
 
         # ----- STAGE 4: INVITE ---------------------------------------------
-        if not accepted_results:
+        if _cancelled():
+            _log("run", "Cancelled before invite (accepts already saved).", "warn")
+        elif not accepted_results:
             _log("invite", "No accepts today — skipping invite.", "info")
         else:
             try:

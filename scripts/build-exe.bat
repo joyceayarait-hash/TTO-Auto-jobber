@@ -30,6 +30,9 @@ REM 3. empty data skeleton
 if not exist "%OUT%\data" mkdir "%OUT%\data"
 if not exist "%OUT%\data\logs" mkdir "%OUT%\data\logs"
 
+REM 4. end-user launcher helpers (desktop-shortcut maker + usage guide)
+copy /y packaging\*.* "%OUT%\" >nul
+
 echo.
 echo ============================================
 echo  DONE → %OUT%\TikTokOneAuto.exe

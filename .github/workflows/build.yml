@@ -35,10 +35,11 @@ jobs:
           Copy-Item -Recurse -Force config "$out/config"
           Remove-Item -Force "$out/config/secrets.yaml" -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force "$out/data/logs" | Out-Null
+          # end-user launcher helpers (desktop-shortcut maker + usage guide)
+          Copy-Item -Force packaging/* "$out/"
           # ship a secrets template so users know what to fill in
           @"
-          # Fill in your API keys, then rename considerations are not needed —
-          # this file is read as-is. Keep it private.
+          # Fill in your API keys. Keep this file private.
           llm:
             deepseek_api_key: ""
             anthropic_api_key: ""
@@ -61,4 +62,6 @@ jobs:
             下载 `TikTokOneAuto-${{ github.ref_name }}.zip`,解压后:
             1. 编辑 `config\secrets.yaml`(参考 `secrets.example.yaml`)填 API key
             2. 把 `creators.xlsx` / `brand-grades.xlsx` 放进 `data\`
-            3. 双击 `TikTokOneAuto.exe`(首次运行会下载浏览器组件,约 150MB)
+            3. 双击 `TikTokOneAuto.exe` 启动(首次运行会下载浏览器组件,约 150MB)
+
+            > 详见解压后的 **使用说明.txt**;想要桌面图标就双击 **创建桌面快捷方式.bat**。

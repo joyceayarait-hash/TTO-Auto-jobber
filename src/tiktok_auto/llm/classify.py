@@ -28,7 +28,7 @@ def classify(
     tiktok_category: str,
     cost_log: Path | None = None,
     max_tokens: int = 256,
-    max_attempts: int = 2,
+    max_attempts: int = 3,
 ) -> Classification:
     """
     Classify a project. Retries up to `max_attempts` times when the LLM
