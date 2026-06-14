@@ -66,6 +66,11 @@ class Api:
         from .version import VERSION
         return VERSION
 
+    def repo_url(self) -> str:
+        """Public GitHub URL of this project (About page link)."""
+        from .version import REPO
+        return f"https://github.com/{REPO}"
+
     def open_url(self, url: str) -> dict:
         """Open a web URL in the user's default browser (About → repo/download)."""
         import webbrowser
@@ -84,9 +89,9 @@ class Api:
         import json as _json
         import urllib.request
 
+        from .version import REPO as repo
         from .version import VERSION
 
-        repo = "JoyceAyaRait/TTO-Auto-jobber"
         api = f"https://api.github.com/repos/{repo}/releases/latest"
         releases_page = f"https://github.com/{repo}/releases"
         try:

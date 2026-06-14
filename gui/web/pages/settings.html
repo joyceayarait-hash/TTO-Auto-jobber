@@ -304,7 +304,7 @@
         <div class="settings-field">
           <div class="settings-field-label">仓库</div>
           <div class="settings-field-control">
-            <span class="path-link" id="about-repo-link">github.com/JoyceAyaRait/TTO-Auto-jobber</span>
+            <span class="path-link" id="about-repo-link">…</span>
           </div>
         </div>
       </section>
@@ -404,9 +404,20 @@
         try { verEl.textContent = "v" + (await api().app_version()); }
         catch (_e) { verEl.textContent = "—"; }
       }
+      // repo link follows version.py REPO — no hardcoded slug here
+      const repoEl = document.getElementById("about-repo-link");
+      if (repoEl && api() && api().repo_url) {
+        try {
+          const u = await api().repo_url();
+          repoEl.textContent = u.replace(/^https?:\/\//, "");
+          repoEl.dataset.url = u;
+        } catch (_e) { /* leave default */ }
+      }
     })();
-    document.getElementById("about-repo-link")?.addEventListener("click", () => {
-      api()?.open_url?.("https://github.com/JoyceAyaRait/TTO-Auto-jobber");
+    document.getElementById("about-repo-link")?.addEventListener("click", (e) => {
+      const u = e.currentTarget.dataset.url || (api() && api().repo_url && api().repo_url());
+      if (u && u.then) { u.then((x) => api()?.open_url?.(x)); }
+      else if (u) { api()?.open_url?.(u); }
     });
     document.getElementById("about-check-btn")?.addEventListener("click", async () => {
       const status = document.getElementById("about-update-status");
